@@ -1,6 +1,10 @@
 # claude-link — Design Spec
 
-**Status:** Draft v1
+> **⚠️ SUPERSEDED (2026-05-30).** This draft assumed pure bash + jq, which does not run on native Windows.
+> The authoritative v1 design is now **[`2026-05-30-claude-link-cross-platform-design.md`](./2026-05-30-claude-link-cross-platform-design.md)** (Node.js, zero-dep, cross-OS).
+> Kept for history only. Do not implement from this file.
+
+**Status:** Draft v1 — SUPERSEDED
 **Date:** 2026-05-28
 **Author:** Debsnil Samudra
 **Scope:** v1 (local-only filesystem bus). v1.5/v2 transports stubbed.

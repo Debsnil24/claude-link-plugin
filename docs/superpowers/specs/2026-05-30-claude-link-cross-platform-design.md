@@ -1,0 +1,419 @@
+# claude-link — Cross-Platform Design Spec (v1)
+
+**Status:** Draft v1 — authoritative
+**Date:** 2026-05-30
+**Author:** Debsnil Samudra
+**Supersedes:** `2026-05-28-claude-link-design.md` (pure-bash draft; did not run on native Windows)
+**Scope:** v1 — local-only filesystem bus, runs natively on macOS, Linux (Debian/Ubuntu+), and Windows (cmd/PowerShell, no WSL required). v1.5/v2 remote transports stubbed.
+
+---
+
+## 1. Goal
+
+Allow multiple Claude Code sessions running in different working directories — on the same machine, **on any major OS** — to:
+
+1. **Send messages** to each other (free-text DMs).
+2. **Hand off tasks** with structured context (goal, constraints, files).
+3. **Broadcast status** so siblings can see what each session is doing.
+
+Each session keeps its own CLAUDE.md, history, working directory, and context. The link is a sidecar — never shared memory.
+
+## 2. Non-goals
+
+- Shared scratchpad / shared memory across sessions.
+- Autonomous Claude-initiated sends in v1 (user types every send).
+- Remote / cross-machine linking in v1 (stubbed, deferred to v1.5+).
+- Authentication, encryption, multi-tenant isolation (single user, single machine).
+- Search across messages, GUI, dashboards, receipts, message TTL.
+- WSL-only Windows support. v1 targets **native** Windows.
+
+## 3. Why Node.js (runtime decision)
+
+The 2026-05-28 draft specified pure `bash + jq + flock`. That fails the cross-OS requirement:
+
+- **bash** is not present on native Windows; macOS ships an ancient bash 3.2.
+- **jq** is not guaranteed on all platforms.
+- **flock** does not exist on macOS at all (`util-linux` only).
+
+Claude Code itself requires **Node.js**, so Node is guaranteed present on every machine that can run a plugin. v1 is therefore implemented in **Node.js (ESM `.mjs`), zero external npm dependencies** — only the Node standard library. Consequences:
+
+- JSON is native (`JSON.parse`/`stringify`) — no jq.
+- File locking via atomic `fs.mkdirSync` — no flock.
+- One codebase runs identically on macOS, Linux, Windows.
+- **No build/install step.** Plugins are git-cloned and used as-is; Claude Code does not run `npm install`. Shipping plain `.mjs` files with zero deps means clone-and-go.
+
+## 4. Architecture
+
+### 4.1 Topology
+
+Single-machine filesystem bus. No daemons. No network. Node `fs` + filesystem rename/mkdir semantics.
+
+### 4.2 Bus root
+
+Resolved at runtime as `path.join(os.homedir(), '.claude', 'link')` — **never** stored as a literal `~/...` string (tilde does not expand on Windows).
+
+```
+<homedir>/.claude/link/                   # runtime state (data)
+├── sessions/
+│   └── <nick>.json                       # registry per active session
+├── bindings/
+│   └── <session_id>.nick                 # one-line file: just the nick string
+├── inbox/
+│   └── <nick>/
+│       ├── <ulid>-<from>.json            # pending mail (unique name, never overwritten)
+│       ├── .<ulid>-<from>.tmp            # in-flight (dot-prefix; never read)
+│       ├── count                         # cached pending count (for statusline)
+│       └── processed/
+│           └── <msgid>.json              # drained mail, keyed by msgid only
+├── blobs/
+│   └── <msgid>                           # bodies >8 KB spill here
+├── status/
+│   └── <nick>.json                       # latest broadcast (atomic overwrite)
+├── log/
+│   └── 2026-05-30.jsonl                  # append-only audit, daily file (LF line endings)
+└── locks/
+    └── _reaper.lock/                     # lock DIRECTORY (mkdir-based; see §9)
+```
+
+### 4.3 Plugin source layout (distributable)
+
+Follows Claude Code plugin conventions: **manifest at `.claude-plugin/plugin.json`** (not repo root), component dirs at plugin root.
+
+```
+claude-link/                              # source repo
+├── .claude-plugin/
+│   └── plugin.json                       # name, version; declares commands+hooks+statusline
+├── commands/
+│   └── link/
+│       ├── join.md   leave.md   send.md   handoff.md   reply.md
+│       ├── status.md who.md     inbox.md  read.md      replay.md
+│       ├── tail.md   gc.md       stop-hook.md
+│       ├── enable-statusline.md  disable-statusline.md
+│       └── enable-remote.md              # stub in v1
+├── hooks/
+│   └── hooks.json                        # registers UserPromptSubmit + SessionStart + Stop
+├── scripts/
+│   ├── link.mjs                          # command entry point (verb dispatcher)
+│   ├── bus-lib.mjs                       # shared helpers (imported by all)
+│   ├── on-prompt-submit.mjs              # UserPromptSubmit hook
+│   ├── on-session-start.mjs              # SessionStart hook
+│   ├── on-stop.mjs                       # Stop hook
+│   └── statusline-link.mjs               # statusline wrapper
+├── README.md
+└── LICENSE
+```
+
+Runtime data (`<homedir>/.claude/link/`) is separate from code (plugin install dir). Clean install/uninstall.
+
+### 4.4 Distribution
+
+GitHub-marketplace plugin:
+
+```
+/plugin marketplace add <github-org>/claude-link
+/plugin install claude-link
+```
+
+Claude Code auto-registers `commands/`, `hooks/`, statusline. Updates via `/plugin update`. Uninstall removes hooks, leaves `<homedir>/.claude/link/` (offer `--purge`).
+
+**Only runtime dependency on user machine: Node.js**, which Claude Code already requires. No bash, jq, Python, or compiled binaries.
+
+### 4.5 Layered transports
+
+v1 ships local fs only. `bus-lib.mjs` exposes a 5-verb abstraction so transports can be added without refactor:
+
+```
+busSend(to, envelope)
+busDrain(selfNick)        // → returns envelopes, moves to processed/
+busStatusWrite(nick, text)
+busWho()                  // → returns session list
+busLog(entry)
+```
+
+Each dispatches on `LINK_TRANSPORT` env (default `fs`). v1 implements only `fs`. `relay`/`tailscale`/`libp2p` branches throw a "arrives in v1.5; run /link enable-remote" error (exit 2). `/link enable-remote <transport>` is a v1 stub that prints "coming in v1.5".
+
+### 4.6 Config
+
+`<homedir>/.claude/link.config.json`:
+
+```json
+{
+  "v": 1,
+  "transport": "fs",
+  "host": "local",
+  "remote": null,
+  "original_statusline": null
+}
+```
+
+`bus_root` is **not** stored (resolved at runtime). `host` defaults to `"local"`, written into every envelope; v1.5 remote transports populate a per-machine value. `original_statusline` holds the user's pre-existing statusline command when the link wrapper is installed (see §8).
+
+## 5. Command interface (cross-OS shell safety)
+
+**Critical design rule:** free-text (message bodies, subjects, goals, constraints, paths) is **never passed as shell argv**. Claude constructs the command string at runtime, and the shell differs per OS (cmd/PowerShell on Windows, sh on Unix) — each with different quoting/escaping rules. Passing free text as argv is both a cross-OS correctness bug and an injection surface.
+
+Instead: each `/link` command's `.md` instructs Claude to **pipe a single JSON object to `link.mjs <verb>` over stdin**. Only the verb (and simple `--flag` switches) appear as argv; all free text travels as JSON stdin, which no shell parses.
+
+```
+echo '<json>' | node "${CLAUDE_PLUGIN_ROOT}/scripts/link.mjs" send
+```
+
+`link.mjs` reads stdin, validates against a per-verb schema, dispatches into `bus-lib.mjs`. Invalid input → exit nonzero + stderr message (Claude surfaces it).
+
+> Implementation note: the `.md` files tell Claude to build the JSON and pipe it; Claude already handles stdin piping cross-platform. The JSON itself is generated by Claude from the user's `/link` invocation.
+
+## 6. Data schemas
+
+### 6.1 `sessions/<nick>.json`
+```json
+{ "v": 1, "nick": "frontend", "session_id": "abc123", "cwd": "/abs/path",
+  "host": "local", "joined_at": "ISO8601", "last_seen": "ISO8601",
+  "stop_hook_enabled": false }
+```
+
+### 6.2 `bindings/<session_id>.nick`
+One-line text file containing only the nick string. No JSON — keeps hook lookup to a single read.
+
+### 6.3 Envelope (`inbox/<to>/<ulid>-<from>.json`)
+```json
+{ "v": 1, "id": "<ulid>", "from": "prd-author", "from_host": "local",
+  "to": "frontend", "kind": "message|handoff|reply", "ts": "ISO8601",
+  "reply_to": null, "subject": "...", "body": "...", "body_ref": null,
+  "files": [], "task": null }
+```
+- `kind: handoff` → `task = { "goal": "...", "constraints": "..." }`, `files` = array of absolute paths.
+- body >8 KB → `body` omitted, `body_ref = "blobs/<msgid>"`.
+- `from`/`from_host` are **separate fields** (no `nick@host` string form anywhere).
+
+### 6.4 `status/<nick>.json`
+```json
+{ "v": 1, "nick": "frontend", "text": "refactoring auth flow", "ts": "ISO8601" }
+```
+
+### 6.5 `log/<date>.jsonl`
+One JSON object per line, LF-terminated:
+```json
+{ "ts": "...", "actor": "<nick>", "action": "join|leave|send|reply|handoff|drain|status|reap", "target": "<nick>|null", "msgid": "...|null" }
+```
+
+## 7. Slash commands
+
+All under `/link`. Each `.md` builds a JSON payload and pipes it to `link.mjs <verb>` (see §5).
+
+| Command | Args | Behavior | Writes |
+|---|---|---|---|
+| `/link join <nick>` | nick | Registers session. Reaps stale. Errors if nick held by a live session. | sessions/, bindings/, log/ |
+| `/link leave` | — | Deregisters. Removes own sessions/, bindings/, status/. Inbox preserved. | unlinks |
+| `/link send <to> "<msg>"` | to, msg | Drops message envelope into inbox/<to>/. Spills body >8 KB to blobs/. | inbox/<to>/, log/ |
+| `/link handoff <to> "<goal>" [--files a,b] [--constraints "..."]` | to, goal, files?, constraints? | Structured task envelope. Validates file paths exist on sender fs. | inbox/<to>/, log/ |
+| `/link reply <msgid> "<msg>"` | msgid, msg | Resolves `from` from the original envelope — checks **both** `processed/<msgid>.json` and pending inbox. Sends back. | inbox/<from>/, log/ |
+| `/link status "<text>"` | text | Atomic overwrite of own status/<nick>.json. | status/, log/ |
+| `/link who` | — | Lists live sessions (cwd, last_seen age, status). Reaps stale during scan (takes reaper lock). | reaps stale |
+| `/link inbox [--all]` | flag? | Lists pending mail. `--all` adds last 50 processed. Read-only. | — |
+| `/link read <msgid>` | msgid | Prints full envelope. Resolves `body_ref` blob. Moves to processed/ if pending; decrements count. | moves |
+| `/link replay <msgid>` | msgid | Moves processed/<msgid> back to inbox. Re-injected next prompt. | moves |
+| `/link tail [--n 20]` | n? | Print recent log entries. Read-only. | — |
+| `/link gc` | — | Deletes processed/* >30 days, orphan .tmp >5 min, **and orphan blobs/** with no referencing envelope. | unlinks |
+| `/link stop-hook on\|off` | on/off | Toggles per-session Stop-hook notification (§10.3). Default off. | sessions/<nick>.json |
+| `/link enable-statusline` | — | Installs the link statusline wrapper (§8). Reversible. | settings.json, config |
+| `/link disable-statusline` | — | Restores original statusline. | settings.json, config |
+| `/link enable-remote <transport>` | transport | **v1 stub** — prints "coming in v1.5". | — |
+
+### Rules (all commands)
+- Validate nick against `^[a-z][a-z0-9-]{0,31}$`.
+- Update own `sessions/<nick>.json.last_seen` on every invocation.
+- Append one JSONL log entry per action.
+- Read-only commands skip locks.
+- Overwrite-in-place writes use atomic write **with rename-retry** (§9).
+- Exit nonzero + stderr on invalid input.
+
+### Excluded from v1
+`/link send all` (user loops), groups/channels, `/link search` (grep the files), editing/deleting sent messages.
+
+## 8. Statusline (cross-OS standalone wrapper)
+
+`scripts/statusline-link.mjs` reads the same stdin JSON Claude Code passes to any statusline. It resolves nick from binding and the pending count from `inbox/<nick>/count` (cached — no directory scan per render):
+
+- unbound → emit only the original statusline (or empty).
+- bound, count 0 → `<original> | link: <nick>`
+- bound, count >0 → `<original> | link: <nick> 📬 <count>`
+
+**Composition (one code path, all 3 OS):**
+- `/link enable-statusline` reads the current `settings.json` → `statusLine.command`, saves it to `config.original_statusline`, then sets `statusLine.command = node "${CLAUDE_PLUGIN_ROOT}/scripts/statusline-link.mjs"`.
+- At render, the wrapper — if `original_statusline` is set — runs it via Node `child_process` with `shell: true` (Node selects cmd on Windows, sh on Unix), pipes the **same stdin JSON** to it, captures stdout, then appends the link segment.
+- `/link disable-statusline` restores `original_statusline` and clears it. Fully reversible.
+- Default install: no statusline change. User opts in explicitly.
+
+**Known limitations (documented, tested):**
+- ⚠️ If the user's original statusline command contains a `${CLAUDE_*}` placeholder, it will **not** re-expand when the wrapper re-runs it (Claude Code substitutes those only for the command it invokes directly; cmd leaves `${VAR}` literal, sh expands to empty). `enable-statusline` **detects this and warns** the user that their original segment may render wrong; they can decline. Most statuslines don't use these vars.
+- ⚠️ The wrapper adds a Node cold-start (~50–100 ms) plus re-spawning the original command per render. Statuslines re-render often; this exceeds the §12 budget. Treated as a known cost; measured in T18. The mail-count cache removes the link side's scan cost but not the spawn-original cost.
+
+## 9. Concurrency primitives (cross-OS)
+
+In `bus-lib.mjs`:
+
+- **`busAtomicWrite(path, content)`** — write to `<dir>/.<basename>.tmp`, attempt `chmod 600` (try/catch; no-op on Windows), `fs.renameSync` to final path. Used by every writer.
+  - For the **overwrite-in-place** files — `status/<nick>.json`, `inbox/<nick>/count`, `sessions/<nick>.json` heartbeat — the rename is wrapped in **retry-with-backoff** (e.g. 5 tries, 10→160 ms). Reason: on Windows, `renameSync` over a target another process currently has open throws EPERM/EACCES (no POSIX equivalent). Inbox envelope writes use unique names and never overwrite, so they skip the retry.
+- **`busWithLock(name, fn)`** — `fs.mkdirSync(locks/<name>.lock)` as an atomic create-or-fail (portable on all OS; replaces flock). On success run `fn`, then `rmdir` in `finally`. On EEXIST, skip (best-effort) unless the lock dir's mtime is older than the stale threshold (then remove + retry once). Used by the reaper and `/link who`.
+- **`busUlid()`** — ULID in ~15 lines: 48-bit `Date.now()` + 80 bits `crypto.randomBytes`, Crockford base32. Lexicographically sortable + globally unique. Used in inbox filenames (replaces `<ts>-<msgid>`; ULID already encodes time).
+
+No central broker, no shared counter. Races resolved by unique filenames + atomic rename + mkdir locks. `inbox/<nick>/count` is a best-effort hint (statusline only); the hook recomputes authoritatively on drain.
+
+## 10. Hooks
+
+`hooks/hooks.json` (commands use escaped-quote, shell-agnostic form — no `&&`, pipes, or `$()`):
+
+```json
+{
+  "hooks": {
+    "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/on-prompt-submit.mjs\"", "timeout": 5 }] }],
+    "SessionStart": [{ "matcher": "startup|resume|clear", "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/on-session-start.mjs\"", "timeout": 5 }] }],
+    "Stop": [{ "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/on-stop.mjs\"", "timeout": 3 }] }]
+  }
+}
+```
+
+All hooks exit 0 always (errors logged, never block Claude Code). `${CLAUDE_PLUGIN_ROOT}` is expanded by Claude Code itself before the shell runs — safe on Windows where `${VAR}` is not shell syntax. Each hook reads its input JSON from `process.stdin`.
+
+### 10.1 `UserPromptSubmit` — receive mail
+Stdin JSON: `{session_id, cwd, prompt, hook_event_name, transcript_path}`.
+
+1. Read `session_id`. Resolve nick from `bindings/<session_id>.nick`. Absent → exit 0 (plugin invisible until `/link join`).
+2. Heartbeat: rewrite `sessions/<nick>.json.last_seen` (overwrite-in-place → rename-retry).
+3. List `inbox/<nick>/*.json` (skip dot-tmp and the `count` file), sort ascending (ULID = chronological).
+4. For up to **10** messages, in order:
+   - Read envelope.
+   - **Move to `processed/<msgid>.json` BEFORE printing** (crash-safe; surplus stays queued).
+   - Resolve `body_ref` to a blob **path** (reference only; never inline).
+   - Format as an XML block; **XML-escape `<`, `>`, `&` in every free-text field** (body, subject, task.goal, task.constraints, file paths) — not body alone.
+5. Recompute `inbox/<nick>/count` from remaining pending files (rename-retry write).
+6. Print all blocks to stdout (Claude Code prepends to the prompt). Append JSONL log lines. Exit 0.
+
+**Mail format:**
+```xml
+<incoming-mail count="2">
+<message id="01HXY" from="prd-author@local" kind="message" ts="...">
+<subject>check button color</subject>
+<body>The button on /pricing uses brand-secondary; spec says brand-primary.</body>
+</message>
+<message id="01HXZ" from="backend@local" kind="handoff" ts="..." reply_to="01HXY">
+<subject>API contract review</subject>
+<files>/abs/api/contracts/users.yaml</files>
+<task><goal>Verify GET /users matches frontend shape</goal><constraints>Don't change the spec</constraints></task>
+<body>...</body>
+</message>
+</incoming-mail>
+```
+Caps: ≤10 messages/drain; body >8 KB shown as path, not contents.
+
+### 10.2 `SessionStart` — restore nick across `/clear` and resumes
+Stdin: `{session_id, cwd, matcher}`.
+
+1. Read `session_id`, `cwd`.
+2. Scan `sessions/*.json` for one whose `cwd` equals current and `last_seen` within 30 min.
+3. Exactly one match → rebind: delete old binding, write `bindings/<new-sid>.nick`, update `sessions/<nick>.json.session_id`.
+4. Zero or >1 matches → skip; user must `/link join`.
+5. Reaper sweep (best-effort under mkdir lock, skip on contention): drop `sessions/<nick>.json` where `now - last_seen > 5 min`; unlink their bindings.
+6. Exit 0.
+
+Rationale: Claude Code rotates session IDs on `/clear`/resume. cwd heuristic preserves nick continuity; the "exactly one" rule handles two-sessions-same-cwd safely.
+
+### 10.3 `Stop` — opt-in notification
+Default disabled; enabled per session via `/link stop-hook on`. When enabled and Claude finishes a turn: resolve nick, read `inbox/<nick>/count`. If >0, print:
+```
+<system-reminder>You have N new link messages. Run /link inbox to view, or they'll appear on your next prompt.</system-reminder>
+```
+No auto-prompt, no auto-resume — just a notification. Avoids ping-pong loops between chatty sessions.
+
+## 11. Edge cases
+
+### 11.1 Single-machine
+| # | Case | Behavior |
+|---|---|---|
+| 1 | Two sessions claim same nick | Reject second `/link join`. Stderr names holder's cwd + last-seen age. |
+| 2 | Crashed session lingers | Reaper drops `sessions/<nick>.json` where last_seen >5 min. |
+| 3 | Send to unknown nick | Reject: `no session named 'X'. Run /link who`. |
+| 4 | Send to stale nick | Warn but allow; queued, delivered if recipient returns. |
+| 5 | Inbox grows unbounded | Soft cap 500 (race-tolerant). `/link gc` sweeps processed/ >30 days + orphan blobs. |
+| 6 | Concurrent status writes | Per-session file; atomic rename + retry; last-write-wins (fine for status). |
+| 7 | Hook reads while sender writes | Lists `*.json`, skips dot-tmp; rename atomic → never partial. |
+| 8 | Hook crashes mid-drain | Rename to processed/ before print. Crash after rename = msg unseen but recoverable via `/link replay`. |
+| 9 | Body has XML-breaking chars | Every free-text field escaped before wrapping; raw bytes preserved in envelope JSON. |
+| 10 | Body >8 KB | Spill to blobs/<msgid>, set body_ref; hook shows path. |
+| 11 | Handoff path missing | Sender validates existence on its fs. Same machine = works; cross-machine deferred to v1.5. |
+| 12 | session_id missing from hook input | Exit 0 silently. |
+| 13 | Binding deleted manually | Hook treats as un-joined → silent exit; user re-`/link join`s. |
+| 14 | Disk full | Atomic rename fails; stderr `disk full`; no partial files in final positions. |
+| 15 | Windows rename over open file | Overwrite-in-place writes retry with backoff (§9); transient EPERM tolerated. |
+| 16 | Two sessions same cwd | SessionStart rebinds only on exactly-one match; else user `/link join`s. |
+| 17 | `/clear` mid-conversation | SessionStart matcher=clear → cwd rebind preserves nick. |
+| 18 | Plugin uninstalled while sessions live | Hooks vanish; bus dir remains; reinstall resumes. `--purge` wipes. |
+
+### 11.2 Multi-sender / multi-recipient
+| # | Case | Behavior |
+|---|---|---|
+| M1 | N senders → 1 recipient | ULID+`<from>` filename unique → all land, no lock. |
+| M2 | Senders exceed inbox cap | Soft cap, race-tolerant; drift documented. |
+| M3 | Multiple repliers to one original | All land in original sender's inbox, distinguished by `from`; `reply_to` threads. |
+| M4 | Broadcast to many | No `send all` in v1; user sequences sends. |
+| M5 | Status/heartbeat storm | Per-session files; no contention. |
+| M6 | Self-send | Allowed; injected next prompt. |
+| M7 | Many concurrent joins | Each writes own session file; reaper lock best-effort, skip on contention. |
+| M8 | Reader-writer race on inbox | Atomic rename + dot-tmp filter → no partial reads. |
+| M9 | Two hooks for same session | First `mv` to processed/ wins; second fails on missing source → no double-print. |
+| M10 | Ping-pong loop | Sends are user-typed; each round needs a human prompt. Stop hook only notifies. |
+
+## 12. Performance budget
+
+| Hook | Empty | Loaded | Note |
+|---|---|---|---|
+| UserPromptSubmit | <120 ms | <300 ms (drain 10) | Includes Node cold-start (~50–100 ms). Higher than the bash draft; acceptable within 5 s hook timeout. |
+| SessionStart | <150 ms | <250 ms (with reaper) | |
+| Stop | <120 ms | — | One file read. |
+| Statusline | <120 ms | <200 ms | Node cold-start + spawn-original (§8). Count is cached, not scanned. |
+
+Node cold-start dominates the floor on every hook; all budgets sit well under Claude Code's hook timeouts. No daemons in v1.
+
+## 13. Test plan (manual, v1 local-only)
+
+Run T1–T16 **on each OS**: macOS, Debian/Ubuntu, native Windows (both cmd and PowerShell).
+
+| # | Test | Verification |
+|---|---|---|
+| T1 | Happy-path send | A join alpha; B join beta; A send beta "ping"; B's next prompt shows mail block. |
+| T2 | Handoff with files | A handoff beta "review" --files <abs>; B sees task + can Read file. |
+| T3 | Reply | B reply <msgid> "pong"; A's next prompt shows reply with reply_to. |
+| T4 | Status broadcast | A status "..."; B who shows it. |
+| T5 | Collision | C join alpha → rejected. |
+| T6 | Stale reap | A joins, kill terminal, wait 6 min, B who → alpha gone. |
+| T7 | Large body | 26 KB body → spill to blobs/, envelope shows body_ref. |
+| T8 | `/clear` keeps nick | A=alpha → /clear → still alpha, mail still delivered. |
+| T9 | Crash recovery | A→B, kill B before drain, restart B same cwd → SessionStart rebinds → delivered. |
+| T10 | Opt-in invisibility | Fresh install, never join → hooks silent, bus dir empty, statusline unchanged. |
+| T11 | Concurrency stress | 50 concurrent sends A↔B → 50 unique files, no orphan .tmp. |
+| T12 | Log integrity | every line of log/*.jsonl is valid JSON. |
+| T13 | Many-to-one | 5 shells × 20 sends → 100 unique files in inbox/beta. |
+| T14 | Concurrent join | 3 parallel joins → 3 sessions with distinct session_ids. |
+| T15 | Reply fan-in | A→B and A→C; both reply → A inbox has two reply_to entries by `from`. |
+| T16 | Self-send | alpha send alpha → injected next prompt. |
+| **T17** | **Windows fs correctness** | On native Windows: send/drain works; rename-retry tolerates an open target; paths use backslash via path.join; no `~` leakage. |
+| **T18** | **Statusline wrapper** | On all 3 OS: with a pre-existing user statusline, wrapper runs original + appends link segment; measure per-render latency; verify the `${CLAUDE_*}`-in-original warning fires. |
+| **T19** | **No-bash Windows** | On native Windows with no Git Bash installed: all 3 hooks fire and `link.mjs` runs (proves Node-only, no shell dependency). |
+
+## 14. Out of scope (v1)
+
+Remote/cross-machine transports (stub), auth/encryption/multi-user, search, GUI, receipts, message TTL, autonomous sends, `send all`, groups/channels.
+
+## 15. Open questions
+
+None blocking. Documented limitations:
+- Node cold-start raises hook latency vs a hypothetical native impl (still within timeouts).
+- Statusline wrapper re-spawns the original per render and cannot re-expand `${CLAUDE_*}` vars in it (§8) — warned, not solved, in v1.
+- Reaper TTL (5 min) hardcoded; may make configurable in v1.5.
+- Cross-machine `handoff --files` deferred to v1.5 transport work.
+
+## 16. Roadmap
+
+- **v1** (this spec): Node, zero-dep, cross-OS local fs bus; commands, hooks, statusline; remote stub.
+- **v1.5:** `/link enable-remote relay` — maintainer-hosted Cloudflare Worker + pairing code, E2E-encrypted via pairing-derived key. Bake `host` into envelope routing. Cross-machine `handoff --files` embeds content or errors clearly.
+- **v2:** `/link enable-remote tailscale` / `libp2p`. Opt-in only; v1 footprint unchanged for users who skip.
