@@ -65,3 +65,27 @@ export function validateNick(nick) {
 export function xmlEscape(s) {
   return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
+
+import { renameSync, chmodSync, writeFileSync as fsWriteFileSync } from 'node:fs';
+import { basename, dirname as pathDirname } from 'node:path';
+
+export function atomicWrite(target, content) {
+  const tmp = join(pathDirname(target), '.' + basename(target) + '.tmp');
+  fsWriteFileSync(tmp, content);
+  try { chmodSync(tmp, 0o600); } catch { /* no-op on Windows */ }
+  renameSync(tmp, target);
+}
+
+// For overwrite-in-place files (status, count, session heartbeat): Windows can throw
+// EPERM/EACCES if another process has the target open. Retry with backoff.
+export function atomicWriteRetry(target, content, tries = 5) {
+  let delay = 10;
+  for (let i = 0; i < tries; i++) {
+    try { atomicWrite(target, content); return; }
+    catch (e) {
+      if (i === tries - 1) throw e;
+      const start = Date.now(); while (Date.now() - start < delay) { /* spin */ }
+      delay *= 2;
+    }
+  }
+}
