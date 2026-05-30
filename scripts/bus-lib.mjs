@@ -290,3 +290,60 @@ export function formatMail(envs) {
   parts.push(`</incoming-mail>`);
   return parts.join('\n');
 }
+
+const PROCESSED_TTL_MS = 30 * 86400_000;
+const TMP_TTL_MS = 5 * 60_000;
+
+export function writeStatus(nick, text) {
+  mkdirSync(join(busRoot(), 'status'), { recursive: true });
+  atomicWriteRetry(join(busRoot(), 'status', nick + '.json'),
+    JSON.stringify({ v: 1, nick, text, ts: now() }));
+}
+export function readStatus(nick) {
+  const p = join(busRoot(), 'status', nick + '.json');
+  if (!existsSync(p)) return null;
+  try { return JSON.parse(readFileSync(p, 'utf8')); } catch { return null; }
+}
+
+export function whoList() {
+  withLock('_reaper', () => reap());
+  return listSessions().map(s => ({
+    nick: s.nick, cwd: s.cwd,
+    age_s: Math.round((Date.now() - new Date(s.last_seen).getTime()) / 1000),
+    status: readStatus(s.nick)?.text ?? null,
+    pending: countPending(s.nick),
+  }));
+}
+
+export function gc() {
+  const referenced = new Set();
+  const inboxRoot = join(busRoot(), 'inbox');
+  const nicks = existsSync(inboxRoot) ? readdirSync(inboxRoot) : [];
+  for (const nick of nicks) {
+    for (const sub of ['', 'processed']) {
+      const d = sub ? join(inboxRoot, nick, sub) : join(inboxRoot, nick);
+      if (!existsSync(d)) continue;
+      for (const f of readdirSync(d).filter(x => x.endsWith('.json'))) {
+        const fp = join(d, f);
+        let env; try { env = readEnvelopeFile(fp); } catch { continue; }
+        if (env.body_ref) referenced.add(env.body_ref.replace(/^blobs\//, ''));
+        if (sub === 'processed' && Date.now() - statSync(fp).mtimeMs > PROCESSED_TTL_MS) {
+          try { unlinkSync(fp); } catch {}
+        }
+      }
+    }
+  }
+  const blobsDir = join(busRoot(), 'blobs');
+  if (existsSync(blobsDir)) {
+    for (const b of readdirSync(blobsDir)) {
+      if (!referenced.has(b)) { try { unlinkSync(join(blobsDir, b)); } catch {} }
+    }
+  }
+  for (const nick of nicks) {
+    const d = join(inboxRoot, nick);
+    for (const f of readdirSync(d).filter(x => x.startsWith('.') && x.endsWith('.tmp'))) {
+      const fp = join(d, f);
+      try { if (Date.now() - statSync(fp).mtimeMs > TMP_TTL_MS) unlinkSync(fp); } catch {}
+    }
+  }
+}
