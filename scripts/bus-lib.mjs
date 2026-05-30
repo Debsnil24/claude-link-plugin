@@ -363,3 +363,22 @@ export function tailLog(n = 20) {
   for (const f of files) lines = lines.concat(readFileSync(join(logDir, f), 'utf8').split('\n').filter(Boolean));
   return lines.slice(-n);
 }
+
+export function removeBinding(sid) { try { unlinkSync(join(busRoot(), 'bindings', sid + '.nick')); } catch {} }
+
+export function drainSpecific(nick, ids, max = 10) {
+  mkdirSync(processedDir(nick), { recursive: true });
+  const wanted = new Set(ids);
+  const out = [];
+  for (const f of listPending(nick)) {
+    if (out.length >= max) break;
+    const id = f.split('-')[0];
+    if (!wanted.has(id)) continue;
+    const src = join(inboxDir(nick), f);
+    let env; try { env = readEnvelopeFile(src); } catch { continue; }
+    try { renameSync(src, join(processedDir(nick), env.id + '.json')); } catch { continue; }
+    out.push(env);
+  }
+  writeCount(nick);
+  return out;
+}
