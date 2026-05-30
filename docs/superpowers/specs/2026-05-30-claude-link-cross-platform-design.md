@@ -21,7 +21,8 @@ Each session keeps its own CLAUDE.md, history, working directory, and context. T
 ## 2. Non-goals
 
 - Shared scratchpad / shared memory across sessions.
-- Autonomous Claude-initiated sends in v1 (user types every send).
+- Autonomous Claude-initiated *sends* in v1 (a user types every send). Note: opt-in **auto-delivery** — a worker session auto-acting on messages it *receives* — is supported (§10.3). Emitting a message is always user-initiated; only the receiving side can be made autonomous.
+- Pushing work into a **fully dormant** worker. A plugin has no daemon and can only act on the worker's own hook events, so autonomy requires the worker to stay in listen-mode (§10.3). True wake-from-idle is a v2 wrapper concern.
 - Remote / cross-machine linking in v1 (stubbed, deferred to v1.5+).
 - Authentication, encryption, multi-tenant isolation (single user, single machine).
 - Search across messages, GUI, dashboards, receipts, message TTL.
@@ -168,8 +169,19 @@ echo '<json>' | node "${CLAUDE_PLUGIN_ROOT}/scripts/link.mjs" send
 ```json
 { "v": 1, "nick": "frontend", "session_id": "abc123", "cwd": "/abs/path",
   "host": "local", "joined_at": "ISO8601", "last_seen": "ISO8601",
-  "stop_hook_enabled": false }
+  "stop_hook_mode": "off",
+  "autodeliver": {
+    "from": [],
+    "recent": [],
+    "consecutive": 0,
+    "last_human_prompt_at": "ISO8601"
+  } }
 ```
+- `stop_hook_mode`: `"off"` | `"notify"` | `"autodeliver"` (default `"off"`). Replaces the old `stop_hook_enabled` boolean.
+- `autodeliver.from`: sender allowlist — only these nicks may auto-drive this worker (§10.3). Empty = no one (autodeliver inert until populated).
+- `autodeliver.recent`: ring of recent auto-deliver timestamps for rate limiting.
+- `autodeliver.consecutive`: count of auto-injected turns since the last real human prompt.
+- `autodeliver.last_human_prompt_at`: reset point for the consecutive cap.
 
 ### 6.2 `bindings/<session_id>.nick`
 One-line text file containing only the nick string. No JSON — keeps hook lookup to a single read.
@@ -214,7 +226,7 @@ All under `/link`. Each `.md` builds a JSON payload and pipes it to `link.mjs <v
 | `/link replay <msgid>` | msgid | Moves processed/<msgid> back to inbox. Re-injected next prompt. | moves |
 | `/link tail [--n 20]` | n? | Print recent log entries. Read-only. | — |
 | `/link gc` | — | Deletes processed/* >30 days, orphan .tmp >5 min, **and orphan blobs/** with no referencing envelope. | unlinks |
-| `/link stop-hook on\|off` | on/off | Toggles per-session Stop-hook notification (§10.3). Default off. | sessions/<nick>.json |
+| `/link stop-hook off\|notify\|autodeliver [--from a,b]` | mode, from? | Sets per-session Stop-hook mode (§10.3). `notify` = reminder only; `autodeliver` = worker auto-acts on messages from `--from` allowlist. Default off. | sessions/<nick>.json |
 | `/link enable-statusline` | — | Installs the link statusline wrapper (§8). Reversible. | settings.json, config |
 | `/link disable-statusline` | — | Restores original statusline. | settings.json, config |
 | `/link enable-remote <transport>` | transport | **v1 stub** — prints "coming in v1.5". | — |
@@ -268,7 +280,7 @@ No central broker, no shared counter. Races resolved by unique filenames + atomi
   "hooks": {
     "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/on-prompt-submit.mjs\"", "timeout": 5 }] }],
     "SessionStart": [{ "matcher": "startup|resume|clear", "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/on-session-start.mjs\"", "timeout": 5 }] }],
-    "Stop": [{ "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/on-stop.mjs\"", "timeout": 3 }] }]
+    "Stop": [{ "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/on-stop.mjs\"", "timeout": 25 }] }]
   }
 }
 ```
@@ -279,7 +291,7 @@ All hooks exit 0 always (errors logged, never block Claude Code). `${CLAUDE_PLUG
 Stdin JSON: `{session_id, cwd, prompt, hook_event_name, transcript_path}`.
 
 1. Read `session_id`. Resolve nick from `bindings/<session_id>.nick`. Absent → exit 0 (plugin invisible until `/link join`).
-2. Heartbeat: rewrite `sessions/<nick>.json.last_seen` (overwrite-in-place → rename-retry).
+2. Heartbeat: rewrite `sessions/<nick>.json.last_seen` (overwrite-in-place → rename-retry). Also stamp `autodeliver.last_human_prompt_at = now` and reset `autodeliver.consecutive = 0` — a real human prompt clears the autodeliver consecutive-turn cap (§10.3 step 3).
 3. List `inbox/<nick>/*.json` (skip dot-tmp and the `count` file), sort ascending (ULID = chronological).
 4. For up to **10** messages, in order:
    - Read envelope.
@@ -318,12 +330,39 @@ Stdin: `{session_id, cwd, matcher}`.
 
 Rationale: Claude Code rotates session IDs on `/clear`/resume. cwd heuristic preserves nick continuity; the "exactly one" rule handles two-sessions-same-cwd safely.
 
-### 10.3 `Stop` — opt-in notification
-Default disabled; enabled per session via `/link stop-hook on`. When enabled and Claude finishes a turn: resolve nick, read `inbox/<nick>/count`. If >0, print:
+### 10.3 `Stop` — opt-in notification / auto-delivery
+Three per-session modes, set via `/link stop-hook off|notify|autodeliver` (stored in `sessions/<nick>.json.stop_hook_mode`, default `off`). Stdin includes `{session_id, stop_hook_active, ...}`.
+
+**`off` (default):** resolve nick, exit 0. No output.
+
+**`notify`:** resolve nick, read `inbox/<nick>/count`. If >0, print and exit 0:
 ```
 <system-reminder>You have N new link messages. Run /link inbox to view, or they'll appear on your next prompt.</system-reminder>
 ```
-No auto-prompt, no auto-resume — just a notification. Avoids ping-pong loops between chatty sessions.
+No auto-prompt, no auto-resume — just a notification.
+
+**`autodeliver`:** the worker auto-acts on incoming messages without waiting for a human prompt, by *blocking its own stop and injecting the message as a turn*. This is the autonomy mode (e.g. a controller session sends a command; the worker implements it). Flow:
+
+1. Resolve nick. If `stop_hook_mode != autodeliver` → fall through to the matching mode above.
+2. **Recursion guard:** if stdin `stop_hook_active == true`, this Stop is itself the result of a prior block-inject → return empty (let the worker stop). Guarantees **at most one injected turn per natural stop**.
+3. **Consecutive-without-human cap:** if `autodeliver.consecutive >= D` (default 8) → degrade to `notify` for this turn, print a reminder that autodeliver is paused pending a human `/link` action, exit 0. Reset `consecutive` to 0 whenever a real `UserPromptSubmit` fires (the prompt hook stamps `last_human_prompt_at` and zeroes the counter).
+4. **Rate limit:** prune `autodeliver.recent` to the last window W (default 5 min). If `length >= K` (default 10) → degrade to `notify`, log `autodeliver_throttled`, exit 0.
+5. **Listen-poll:** poll `inbox/<nick>/` up to `LINK_AUTODELIVER_WAIT` ms (default 20 000; hook timeout is 25 s, see §10) for pending mail. Sleep-poll loop (e.g. 250 ms) since there is no fs blocking-wait cross-OS.
+6. On finding mail: **filter to the allowlist** — keep only envelopes whose `from` ∈ `autodeliver.from`. Non-allowlisted senders are left queued (they surface via `notify`/next prompt instead). If nothing allowlisted arrives in the window → return empty (stop cleanly).
+7. **Drain** the allowlisted messages exactly like §10.1 (move to `processed/` BEFORE emitting, resolve `body_ref` to path, XML-escape every free-text field, ≤10). Append `recent` timestamp, increment `consecutive`, recompute `count`, log `autodeliver` lines.
+8. Return the blocking decision so Claude Code injects the messages and forces one more turn:
+```json
+{ "decision": "block", "reason": "<incoming-mail …>…</incoming-mail>" }
+```
+The worker then processes the injected commands in that turn (subject to its own permission mode — see Security below).
+
+**Why listen-poll, not push:** a plugin can only run on the worker's own hook events. Blocking at the worker's own `Stop` (and waiting briefly) is the only autonomous injection point. A worker that has fully stopped past its poll window will pick up mail on its next `Stop` or `UserPromptSubmit`. To stay continuously responsive, keep the worker in autodeliver listen-mode.
+
+**Security (autodeliver only):**
+- Auto-delivered text drives the worker with **no per-message human review**. Restrict who can drive it via the `--from` allowlist; empty allowlist = autodeliver never fires.
+- The worker still acts under **its own permission mode**. Tool calls are gated normally — autodeliver injects *intent*, it does not bypass permissions. ⚠️ **Do not** run an autodeliver worker with `--dangerously-skip-permissions` unless every allowlisted sender is fully trusted: that combination lets a remote session execute arbitrary tools unattended.
+- Self-send into one's own allowlist is rejected (prevents trivial self-loops).
+- All three loop guards (recursion, consecutive cap, rate limit) are mandatory — they are what keep two autodeliver peers from ping-ponging forever (edge M10).
 
 ## 11. Edge cases
 
@@ -361,7 +400,7 @@ No auto-prompt, no auto-resume — just a notification. Avoids ping-pong loops b
 | M7 | Many concurrent joins | Each writes own session file; reaper lock best-effort, skip on contention. |
 | M8 | Reader-writer race on inbox | Atomic rename + dot-tmp filter → no partial reads. |
 | M9 | Two hooks for same session | First `mv` to processed/ wins; second fails on missing source → no double-print. |
-| M10 | Ping-pong loop | Sends are user-typed; each round needs a human prompt. Stop hook only notifies. |
+| M10 | Ping-pong loop | `notify` mode: each round needs a human prompt. `autodeliver` mode: bounded by 3 mandatory guards — recursion (`stop_hook_active`), consecutive-without-human cap (D=8), and rate limit (K=10/5 min). Exceeding any degrades to notify. |
 
 ## 12. Performance budget
 
@@ -369,7 +408,8 @@ No auto-prompt, no auto-resume — just a notification. Avoids ping-pong loops b
 |---|---|---|---|
 | UserPromptSubmit | <120 ms | <300 ms (drain 10) | Includes Node cold-start (~50–100 ms). Higher than the bash draft; acceptable within 5 s hook timeout. |
 | SessionStart | <150 ms | <250 ms (with reaper) | |
-| Stop | <120 ms | — | One file read. |
+| Stop (off/notify) | <120 ms | — | One file read. |
+| Stop (autodeliver) | <120 ms | up to ~20 s | Intentional listen-poll wait (`LINK_AUTODELIVER_WAIT`), not CPU; under the 25 s hook timeout. Idle wait, not busy work. |
 | Statusline | <120 ms | <200 ms | Node cold-start + spawn-original (§8). Count is cached, not scanned. |
 
 Node cold-start dominates the floor on every hook; all budgets sit well under Claude Code's hook timeouts. No daemons in v1.
@@ -399,6 +439,9 @@ Run T1–T16 **on each OS**: macOS, Debian/Ubuntu, native Windows (both cmd and 
 | **T17** | **Windows fs correctness** | On native Windows: send/drain works; rename-retry tolerates an open target; paths use backslash via path.join; no `~` leakage. |
 | **T18** | **Statusline wrapper** | On all 3 OS: with a pre-existing user statusline, wrapper runs original + appends link segment; measure per-render latency; verify the `${CLAUDE_*}`-in-original warning fires. |
 | **T19** | **No-bash Windows** | On native Windows with no Git Bash installed: all 3 hooks fire and `link.mjs` runs (proves Node-only, no shell dependency). |
+| **T20** | **Autodeliver happy path** | B `stop-hook autodeliver --from ctrl`; ctrl sends a command; B (in listen-mode) block-injects and acts on it within the poll window, no human prompt on B. |
+| **T21** | **Autodeliver allowlist** | A non-allowlisted nick sends to B; B does NOT auto-act (message stays queued, surfaces via notify/next prompt); only `ctrl` triggers injection. |
+| **T22** | **Autodeliver loop guards** | Two sessions both autodeliver + allowlist each other; verify it halts: recursion guard (one turn per stop), consecutive cap D=8 pauses to notify, rate limit K=10/5min throttles. No infinite loop. |
 
 ## 14. Out of scope (v1)
 
@@ -411,9 +454,11 @@ None blocking. Documented limitations:
 - Statusline wrapper re-spawns the original per render and cannot re-expand `${CLAUDE_*}` vars in it (§8) — warned, not solved, in v1.
 - Reaper TTL (5 min) hardcoded; may make configurable in v1.5.
 - Cross-machine `handoff --files` deferred to v1.5 transport work.
+- **Autodeliver cannot wake a fully-dormant worker** (§10.3): autonomy needs the worker in listen-mode (its `Stop` long-polls). A worker idle past its poll window picks up mail on its next `Stop`/prompt. True push-to-idle needs a daemon/wrapper — v2.
+- Autodeliver guard defaults (`D=8`, `K=10/5 min`, `WAIT=20 s`) are hardcoded in v1; may expose as config in v1.5.
 
 ## 16. Roadmap
 
 - **v1** (this spec): Node, zero-dep, cross-OS local fs bus; commands, hooks, statusline; remote stub.
 - **v1.5:** `/link enable-remote relay` — maintainer-hosted Cloudflare Worker + pairing code, E2E-encrypted via pairing-derived key. Bake `host` into envelope routing. Cross-machine `handoff --files` embeds content or errors clearly.
-- **v2:** `/link enable-remote tailscale` / `libp2p`. Opt-in only; v1 footprint unchanged for users who skip.
+- **v2:** `/link enable-remote tailscale` / `libp2p`. Opt-in only; v1 footprint unchanged for users who skip. Optional **listener daemon/wrapper** to wake fully-dormant workers (true push, removing the listen-mode requirement of §10.3).
