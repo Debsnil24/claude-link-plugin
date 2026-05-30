@@ -382,3 +382,25 @@ export function drainSpecific(nick, ids, max = 10) {
   writeCount(nick);
   return out;
 }
+
+function settingsPath() { return join(dirname(busRoot()), 'settings.json'); }
+function readSettings() { const p = settingsPath(); if (!existsSync(p)) return {}; try { return JSON.parse(readFileSync(p, 'utf8')); } catch { return {}; } }
+function writeSettings(o) { atomicWriteRetry(settingsPath(), JSON.stringify(o, null, 2)); }
+
+export function installStatusline(linkCommand) {
+  const settings = readSettings();
+  const current = settings.statusLine?.command ?? null;
+  const cfg = readConfig();
+  cfg.original_statusline = current; writeConfig(cfg);
+  settings.statusLine = { type: 'command', command: linkCommand };
+  writeSettings(settings);
+  return { warned: typeof current === 'string' && /\$\{CLAUDE_/.test(current) };
+}
+export function uninstallStatusline() {
+  const settings = readSettings();
+  const cfg = readConfig();
+  if (cfg.original_statusline) settings.statusLine = { type: 'command', command: cfg.original_statusline };
+  else delete settings.statusLine;
+  writeSettings(settings);
+  cfg.original_statusline = null; writeConfig(cfg);
+}

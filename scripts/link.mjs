@@ -121,6 +121,17 @@ const handlers = {
   async ['enable-remote'](p) {
     return { code: 2, stderr: `transport '${p.transport}' arrives in v1.5. Stay tuned.` };
   },
+  async ['enable-statusline'](p) {
+    const seg = `node "\${CLAUDE_PLUGIN_ROOT}/scripts/statusline-link.mjs"`;
+    const r = bus.installStatusline(seg);
+    return r.warned
+      ? { code: 0, stdout: `statusline enabled. ⚠️ your original statusline uses a \${CLAUDE_*} variable that won't re-expand; its segment may render wrong.` }
+      : { code: 0, stdout: 'statusline enabled' };
+  },
+  async ['disable-statusline'](p) {
+    bus.uninstallStatusline();
+    return { code: 0, stdout: 'statusline restored' };
+  },
 };
 
 export async function run(verb, payload) {
