@@ -31,3 +31,26 @@ export function writeConfig(cfg) {
   mkdirSync(dirname(configPath()), { recursive: true });
   writeFileSync(configPath(), JSON.stringify(cfg, null, 2) + '\n');
 }
+
+import { randomBytes } from 'node:crypto';
+
+const CROCKFORD = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
+function encodeBase32(bytes, length) {
+  // big-endian bit stream → Crockford base32, left-padded to `length` chars
+  let bits = 0n;
+  for (const b of bytes) bits = (bits << 8n) | BigInt(b);
+  let out = '';
+  for (let i = 0; i < length; i++) {
+    out = CROCKFORD[Number(bits & 31n)] + out;
+    bits >>= 5n;
+  }
+  return out;
+}
+export function ulid() {
+  const time = Date.now();                       // 48-bit ms timestamp
+  const timeBytes = Buffer.alloc(6);
+  timeBytes.writeUIntBE(time, 0, 6);
+  const timePart = encodeBase32(timeBytes, 10);  // 10 chars
+  const randPart = encodeBase32(randomBytes(10), 16); // 80 bits → 16 chars
+  return timePart + randPart;
+}
