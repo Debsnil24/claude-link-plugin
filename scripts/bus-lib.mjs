@@ -354,3 +354,12 @@ export function gc() {
 
 import { existsSync as fsExistsSync } from 'node:fs';
 export function fileExists(p) { try { return fsExistsSync(p); } catch { return false; } }
+
+export function tailLog(n = 20) {
+  const logDir = join(busRoot(), 'log');
+  if (!existsSync(logDir)) return [];
+  const files = readdirSync(logDir).filter(f => f.endsWith('.jsonl')).sort();
+  let lines = [];
+  for (const f of files) lines = lines.concat(readFileSync(join(logDir, f), 'utf8').split('\n').filter(Boolean));
+  return lines.slice(-n);
+}

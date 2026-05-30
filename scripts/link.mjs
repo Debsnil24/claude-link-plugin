@@ -64,6 +64,48 @@ const handlers = {
     bus.appendLog({ actor: nick, action: 'status' });
     return { code: 0, stdout: 'status updated' };
   },
+  async inbox(p) {
+    const nick = bus.resolveNickBySession(p.session_id);
+    if (!nick) return { code: 2, stderr: 'not joined' };
+    bus.heartbeat(nick);
+    const pending = bus.listPending(nick);
+    const lines = [`${pending.length} pending`];
+    for (const f of pending) { const id = f.split('-')[0]; lines.push(`  ${id}`); }
+    return { code: 0, stdout: lines.join('\n') };
+  },
+  async read(p) {
+    const nick = bus.resolveNickBySession(p.session_id);
+    if (!nick) return { code: 2, stderr: 'not joined' };
+    bus.heartbeat(nick);
+    const env = bus.readEnvelope(nick, p.msgid, { markRead: true });
+    if (!env) return { code: 2, stderr: `no message '${p.msgid}'` };
+    bus.appendLog({ actor: nick, action: 'drain', msgid: env.id });
+    return { code: 0, stdout: bus.formatMail([env]) };
+  },
+  async replay(p) {
+    const nick = bus.resolveNickBySession(p.session_id);
+    if (!nick) return { code: 2, stderr: 'not joined' };
+    bus.heartbeat(nick);
+    try { const env = bus.replay(nick, p.msgid); return { code: 0, stdout: `replayed ${env.id}` }; }
+    catch (e) { return { code: 2, stderr: e.message }; }
+  },
+  async tail(p) {
+    const n = p.n ?? 20;
+    const lines = bus.tailLog(n);
+    return { code: 0, stdout: lines.join('\n') };
+  },
+  async who(p) {
+    const nick = bus.resolveNickBySession(p.session_id);
+    if (nick) bus.heartbeat(nick);
+    const rows = bus.whoList();
+    if (!rows.length) return { code: 0, stdout: 'no live sessions' };
+    return { code: 0, stdout: rows.map(r => `${r.nick}  ${r.cwd}  (${r.age_s}s)  ${r.pending}📬  ${r.status ?? ''}`).join('\n') };
+  },
+  async gc(p) {
+    bus.gc();
+    bus.appendLog({ actor: bus.resolveNickBySession(p.session_id) ?? 'system', action: 'gc' });
+    return { code: 0, stdout: 'gc complete' };
+  },
 };
 
 export async function run(verb, payload) {
