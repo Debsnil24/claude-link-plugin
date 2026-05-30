@@ -112,3 +112,12 @@ export function withLock(name, fn) {
   try { fn(); return true; }
   finally { try { rmdirSync(lockDir); } catch { /* ignore */ } }
 }
+
+import { appendFileSync } from 'node:fs';
+
+export function appendLog(entry) {
+  const date = now().slice(0, 10); // YYYY-MM-DD
+  const file = join(busRoot(), 'log', date + '.jsonl');
+  const line = JSON.stringify({ ts: now(), target: null, msgid: null, ...entry }) + '\n';
+  appendFileSync(file, line); // LF newline, append-only
+}
