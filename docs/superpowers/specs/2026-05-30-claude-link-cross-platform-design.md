@@ -387,6 +387,12 @@ The session re-wakes itself on the interval via Claude Code's loop/wakeup schedu
 - The watch session is committed to the loop while active; use a dedicated worker session for it.
 - `/link watch off` (or stopping the loop) exits watch mode.
 
+**Cost controls (watch is the main token-waste vector — empty polls):**
+- **Empty-poll guard:** each tick first reads `inbox/<nick>/count` (one cached file). If `0`, the iteration ends immediately with a one-line "no mail" — the model does NO exploration, only the unavoidable context reprocessing for that wake. A tick with no mail is the cheapest possible turn.
+- **Auto-stop:** watch exits after `W_IDLE` consecutive empty ticks (default 12) so a forgotten loop can't burn turns indefinitely; re-arm with `/link watch`.
+- **Cache window:** intervals **<5 min keep the prompt cache warm** (cheap input re-reads); **≥5 min pays a cold uncached context read each wake**. Pick the interval with this cliff in mind.
+- **Lean worker:** run watch in a dedicated, low-history session so per-wake input tokens stay small (cost per tick ≈ context size).
+
 #### B. Scheduled agent — no terminal at all (hours cadence)
 
 For "every few hours, unattended," back a worker nick with a Claude Code **scheduled agent** (cron/routine). Recipe (run once to register; uses Claude Code's scheduler, not a claude-link daemon):
@@ -463,6 +469,30 @@ Both A and B are **opt-in** and add zero footprint for users who skip them. Neit
 | Statusline | <120 ms | <200 ms | Node cold-start + spawn-original (§8). Count is cached, not scanned. |
 
 Node cold-start dominates the floor on every hook; all budgets sit well under Claude Code's hook timeouts. No daemons in v1.
+
+### 12.1 Token-cost model
+
+Wall-clock latency above is separate from **model token cost**. The two are easy to conflate; keep them distinct.
+
+**Hooks cost zero model tokens.** All three hooks and every command are Node scripts that run *outside* the model. Draining, heartbeat, reaping, the count file, `notify` reminders — none consume tokens. **When a session is idle or has no mail, claude-link's token cost is zero.** This is the default posture (`stop_hook_mode = off`).
+
+Tokens are spent in exactly two places:
+
+| Source | What it costs | Bound |
+|---|---|---|
+| **Injected mail** (UserPromptSubmit / autodeliver) | the envelope text added to a turn's input. Bodies >8 KB spill to `blobs/` and are shown as a path, never inlined. ≤10 messages/drain. | small + capped; rides a turn that was already happening (UserPromptSubmit) |
+| **Forced turns** (autodeliver block-inject, watch ticks) | a full Claude turn = whole-context input reprocessing + output tokens for the work | this is the cost of *doing the work* — equal to the human having typed it |
+
+The risk is not the per-message overhead (tiny) — it is **forced turns firing without real work** (loops, spurious wakes, empty polls). Those are bounded by:
+
+- **off / notify modes:** zero forced turns. Always-safe default.
+- **autodeliver:** the §10.3 guards cap forced turns — rate limit **K=10 / 5 min**, consecutive-without-human **D=8**, recursion guard (≤1 injected turn per stop). A runaway pair degrades to notify rather than burning tokens.
+- **watch:** empty-poll guard makes idle ticks the cheapest possible turn; **auto-stop after W_IDLE=12** empty ticks; interval governs frequency (and the <5 min cache-warm cliff).
+- **scheduled agent:** fresh small context per run + runs only on schedule + exits → cheapest per unit work, no idle-poll tax. Best choice when cadence is hours.
+
+**Rough guidance.** A worker doing real work costs the same whether triggered by autodeliver or by hand — autodeliver adds no overhead beyond the work itself. Watch adds a standing tax of `(ticks/hour) × (worker context size)` for empty polls; keep the worker lean and the interval as wide as the use case tolerates. If cadence is hours not minutes, prefer the scheduled agent — it has no empty-poll tax at all.
+
+**Net:** the design's expensive modes are all opt-in and off by default; the always-on footprint (hooks + notify) is token-free. Solving the autonomy problem does not introduce a silent token drain unless a user explicitly enables watch/autodeliver, and even then the guards + empty-poll gate keep waste bounded.
 
 ## 13. Test plan (manual, v1 local-only)
 
