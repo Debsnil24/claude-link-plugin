@@ -351,3 +351,6 @@ export function gc() {
     }
   }
 }
+
+import { existsSync as fsExistsSync } from 'node:fs';
+export function fileExists(p) { try { return fsExistsSync(p); } catch { return false; } }

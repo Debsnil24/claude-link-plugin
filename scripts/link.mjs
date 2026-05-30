@@ -23,6 +23,47 @@ const handlers = {
     bus.appendLog({ actor: nick, action: 'leave' });
     return { code: 0, stdout: `left (${nick})` };
   },
+  async send(p) {
+    const from = bus.resolveNickBySession(p.session_id);
+    if (!from) return { code: 2, stderr: 'not joined — run /link join <nick>' };
+    bus.heartbeat(from);
+    if (!bus.getSession(p.to)) return { code: 2, stderr: `no session named '${p.to}'. Run /link who` };
+    if (!bus.isNickLive(p.to)) { /* warn-but-allow: queued for return */ }
+    const id = bus.sendEnvelope({ from, to: p.to, kind: 'message', subject: p.subject ?? '', body: p.body ?? '' });
+    bus.appendLog({ actor: from, action: 'send', target: p.to, msgid: id });
+    return { code: 0, stdout: `sent ${id} → ${p.to}` };
+  },
+  async handoff(p) {
+    const from = bus.resolveNickBySession(p.session_id);
+    if (!from) return { code: 2, stderr: 'not joined — run /link join <nick>' };
+    bus.heartbeat(from);
+    if (!bus.getSession(p.to)) return { code: 2, stderr: `no session named '${p.to}'. Run /link who` };
+    const files = p.files ?? [];
+    for (const f of files) { if (!bus.fileExists(f)) return { code: 2, stderr: `file does not exist on sender: ${f}` }; }
+    const id = bus.sendEnvelope({ from, to: p.to, kind: 'handoff', subject: p.subject ?? '',
+      body: p.body ?? '', files, task: { goal: p.goal ?? '', constraints: p.constraints ?? '' } });
+    bus.appendLog({ actor: from, action: 'handoff', target: p.to, msgid: id });
+    return { code: 0, stdout: `handoff ${id} → ${p.to}` };
+  },
+  async reply(p) {
+    const from = bus.resolveNickBySession(p.session_id);
+    if (!from) return { code: 2, stderr: 'not joined — run /link join <nick>' };
+    bus.heartbeat(from);
+    const orig = bus.readEnvelope(from, p.msgid);
+    if (!orig) return { code: 2, stderr: `no message '${p.msgid}' in your inbox` };
+    if (!bus.getSession(orig.from)) return { code: 2, stderr: `original sender '${orig.from}' is gone` };
+    const id = bus.sendEnvelope({ from, to: orig.from, kind: 'reply', reply_to: p.msgid, subject: p.subject ?? '', body: p.body ?? '' });
+    bus.appendLog({ actor: from, action: 'reply', target: orig.from, msgid: id });
+    return { code: 0, stdout: `replied ${id} → ${orig.from}` };
+  },
+  async status(p) {
+    const nick = bus.resolveNickBySession(p.session_id);
+    if (!nick) return { code: 2, stderr: 'not joined — run /link join <nick>' };
+    bus.heartbeat(nick);
+    bus.writeStatus(nick, p.text ?? '');
+    bus.appendLog({ actor: nick, action: 'status' });
+    return { code: 0, stdout: 'status updated' };
+  },
 };
 
 export async function run(verb, payload) {
