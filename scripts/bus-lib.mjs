@@ -220,3 +220,73 @@ export function sendEnvelope(partial) {
   writeCount(env.to);
   return id;
 }
+
+function inboxDir(nick) { return join(busRoot(), 'inbox', nick); }
+function processedDir(nick) { return join(inboxDir(nick), 'processed'); }
+
+export function listPending(nick) {
+  const d = inboxDir(nick);
+  if (!existsSync(d)) return [];
+  return readdirSync(d).filter(f => f.endsWith('.json') && !f.startsWith('.')).sort(); // ULID prefix = chronological
+}
+export function readEnvelopeFile(path) { return JSON.parse(readFileSync(path, 'utf8')); }
+
+export function drain(nick, max = 10) {
+  mkdirSync(processedDir(nick), { recursive: true });
+  const files = listPending(nick).slice(0, max);
+  const out = [];
+  for (const f of files) {
+    const src = join(inboxDir(nick), f);
+    let env;
+    try { env = readEnvelopeFile(src); } catch { continue; }
+    const dest = join(processedDir(nick), env.id + '.json');
+    try { renameSync(src, dest); } catch { continue; } // move BEFORE emit (crash-safe)
+    out.push(env);
+  }
+  writeCount(nick);
+  return out;
+}
+
+export function readEnvelope(nick, msgid, { markRead = false } = {}) {
+  const pPath = join(processedDir(nick), msgid + '.json');
+  if (existsSync(pPath)) return readEnvelopeFile(pPath);
+  const match = listPending(nick).find(f => f.startsWith(msgid + '-'));
+  if (!match) return null;
+  const src = join(inboxDir(nick), match);
+  const env = readEnvelopeFile(src);
+  if (markRead) {
+    mkdirSync(processedDir(nick), { recursive: true });
+    try { renameSync(src, pPath); writeCount(nick); } catch {}
+  }
+  return env;
+}
+
+export function replay(nick, msgid) {
+  const pPath = join(processedDir(nick), msgid + '.json');
+  if (!existsSync(pPath)) throw new Error(`no processed message '${msgid}'`);
+  const env = readEnvelopeFile(pPath);
+  const dest = join(inboxDir(nick), `${env.id}-${env.from}.json`);
+  renameSync(pPath, dest);
+  writeCount(nick);
+  return env;
+}
+
+export function blobPath(nick, env) { return env.body_ref ? env.body_ref : null; }
+
+export function formatMail(envs) {
+  const parts = [`<incoming-mail count="${envs.length}">`];
+  for (const e of envs) {
+    const attrs = [`id="${xmlEscape(e.id)}"`, `from="${xmlEscape(e.from)}@${xmlEscape(e.from_host || 'local')}"`,
+      `kind="${xmlEscape(e.kind)}"`, `ts="${xmlEscape(e.ts)}"`];
+    if (e.reply_to) attrs.push(`reply_to="${xmlEscape(e.reply_to)}"`);
+    parts.push(`<message ${attrs.join(' ')}>`);
+    if (e.subject) parts.push(`<subject>${xmlEscape(e.subject)}</subject>`);
+    if (Array.isArray(e.files) && e.files.length) parts.push(`<files>${e.files.map(xmlEscape).join(', ')}</files>`);
+    if (e.task) parts.push(`<task><goal>${xmlEscape(e.task.goal || '')}</goal><constraints>${xmlEscape(e.task.constraints || '')}</constraints></task>`);
+    if (e.body_ref) parts.push(`<body ref="${xmlEscape(e.body_ref)}">[large body — read file]</body>`);
+    else parts.push(`<body>${xmlEscape(e.body || '')}</body>`);
+    parts.push(`</message>`);
+  }
+  parts.push(`</incoming-mail>`);
+  return parts.join('\n');
+}
