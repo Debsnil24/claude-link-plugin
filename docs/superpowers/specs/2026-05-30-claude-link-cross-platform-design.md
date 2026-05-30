@@ -22,7 +22,7 @@ Each session keeps its own CLAUDE.md, history, working directory, and context. T
 
 - Shared scratchpad / shared memory across sessions.
 - Autonomous Claude-initiated *sends* in v1 (a user types every send). Note: opt-in **auto-delivery** — a worker session auto-acting on messages it *receives* — is supported (§10.3). Emitting a message is always user-initiated; only the receiving side can be made autonomous.
-- Pushing work into a **fully dormant** worker. A plugin has no daemon and can only act on the worker's own hook events, so autonomy requires the worker to stay in listen-mode (§10.3). True wake-from-idle is a v2 wrapper concern.
+- Pushing work into a **fully dormant** worker via a custom daemon. A plugin has no daemon and can only act on the worker's own hook events. Daemon-free autonomy is supported through listen-mode (§10.3), `/link watch` self-polling, and scheduled agents (§10.4); waking an *arbitrary* not-watched idle session is a v2 wrapper concern.
 - Remote / cross-machine linking in v1 (stubbed, deferred to v1.5+).
 - Authentication, encryption, multi-tenant isolation (single user, single machine).
 - Search across messages, GUI, dashboards, receipts, message TTL.
@@ -225,6 +225,7 @@ All under `/link`. Each `.md` builds a JSON payload and pipes it to `link.mjs <v
 | `/link read <msgid>` | msgid | Prints full envelope. Resolves `body_ref` blob. Moves to processed/ if pending; decrements count. | moves |
 | `/link replay <msgid>` | msgid | Moves processed/<msgid> back to inbox. Re-injected next prompt. | moves |
 | `/link tail [--n 20]` | n? | Print recent log entries. Read-only. | — |
+| `/link watch [--interval 5m]` | interval? | Puts THIS session into daemon-free poll mode: sets up a `/loop` that drains the inbox and acts on allowlisted commands every interval (§10.4). Requires `stop_hook_mode = autodeliver` for auto-action. | — (drives /loop) |
 | `/link gc` | — | Deletes processed/* >30 days, orphan .tmp >5 min, **and orphan blobs/** with no referencing envelope. | unlinks |
 | `/link stop-hook off\|notify\|autodeliver [--from a,b]` | mode, from? | Sets per-session Stop-hook mode (§10.3). `notify` = reminder only; `autodeliver` = worker auto-acts on messages from `--from` allowlist. Default off. | sessions/<nick>.json |
 | `/link enable-statusline` | — | Installs the link statusline wrapper (§8). Reversible. | settings.json, config |
@@ -364,6 +365,55 @@ The worker then processes the injected commands in that turn (subject to its own
 - Self-send into one's own allowlist is rejected (prevents trivial self-loops).
 - All three loop guards (recursion, consecutive cap, rate limit) are mandatory — they are what keep two autodeliver peers from ping-ponging forever (edge M10).
 
+### 10.4 Daemon-free polling — watch-mode and scheduled agents
+
+Autodeliver listen-mode (§10.3) only wakes the worker at its own `Stop` event, so a worker that has gone fully idle past its poll window stays dormant until the next turn or human prompt. A plugin has no daemon to wake it. Two **daemon-free** patterns close this gap by reusing Claude Code's *own* scheduling harness — no separate process, no stdin ownership, individuality fully preserved (each session/run keeps its own context, cwd, CLAUDE.md, permissions).
+
+**Wall against confusion:** an external OS cron/script *cannot* wake an idle interactive session (it can't inject into that session's stdin). The poller must itself be a Claude Code session (watch-mode) or a Claude Code scheduled run (scheduled agent). Those are the only daemon-free options.
+
+#### A. `/link watch [--interval 5m]` — self-polling, same session, no extra terminal
+
+`/link watch` instructs Claude to start a `/loop` on the current session whose body drains the inbox and acts on allowlisted commands, e.g.:
+
+```
+/loop 5m drain the link inbox for <nick> and implement any allowlisted commands, then report
+```
+
+The session re-wakes itself on the interval via Claude Code's loop/wakeup scheduler, drains the bus, implements pending allowlisted commands (subject to `autodeliver.from` and the §10.3 loop guards — `/loop` iterations count toward the consecutive/rate caps the same as block-injects), then idles until the next tick. Interruptible by the user at any time.
+
+- No daemon, no separate terminal — it is the session you already have, in watch mode.
+- Latency = up to one interval (minutes), not instant.
+- Cost = one turn per tick (hourly is cheap; sub-minute is not).
+- The watch session is committed to the loop while active; use a dedicated worker session for it.
+- `/link watch off` (or stopping the loop) exits watch mode.
+
+#### B. Scheduled agent — no terminal at all (hours cadence)
+
+For "every few hours, unattended," back a worker nick with a Claude Code **scheduled agent** (cron/routine). Recipe (run once to register; uses Claude Code's scheduler, not a claude-link daemon):
+
+```
+Schedule a recurring agent every 2h that:
+  1. reads ~/.claude/link/inbox/<nick>/*.json (skip dot-tmp and processed/),
+  2. for each allowlisted handoff/command: implement it in the repo, commit,
+  3. move the envelope to inbox/<nick>/processed/<msgid>.json and append a log line,
+  4. exit.
+```
+
+- Truly no open session/terminal — runs headless on schedule.
+- Fresh context each run: suited to self-contained `handoff` envelopes (goal + constraints + files are exactly that), not to continuing a live conversation.
+- Each run is its own Claude Code agent → individuality preserved (own context/cwd), it simply shares the filesystem bus.
+- Authorization note: a scheduled run that auto-implements + commits is acting without per-task human review — keep the allowlist tight and prefer running it without `--dangerously-skip-permissions`.
+
+#### Cadence selection
+
+| Need | Mechanism |
+|---|---|
+| React in seconds while session stays open | autodeliver listen-mode (§10.3) |
+| Check every few **minutes**, same session, no extra terminal | `/link watch` (Option A) |
+| Work every few **hours**, no terminal at all | scheduled agent (Option B) |
+
+Both A and B are **opt-in** and add zero footprint for users who skip them. Neither requires the v2 listener daemon (§16); that remains the only path to waking an *arbitrary* idle session that was not put into watch-mode or backed by a schedule.
+
 ## 11. Edge cases
 
 ### 11.1 Single-machine
@@ -442,6 +492,8 @@ Run T1–T16 **on each OS**: macOS, Debian/Ubuntu, native Windows (both cmd and 
 | **T20** | **Autodeliver happy path** | B `stop-hook autodeliver --from ctrl`; ctrl sends a command; B (in listen-mode) block-injects and acts on it within the poll window, no human prompt on B. |
 | **T21** | **Autodeliver allowlist** | A non-allowlisted nick sends to B; B does NOT auto-act (message stays queued, surfaces via notify/next prompt); only `ctrl` triggers injection. |
 | **T22** | **Autodeliver loop guards** | Two sessions both autodeliver + allowlist each other; verify it halts: recursion guard (one turn per stop), consecutive cap D=8 pauses to notify, rate limit K=10/5min throttles. No infinite loop. |
+| **T23** | **Watch-mode polling** | B `/link watch --interval 1m` (autodeliver + allowlist ctrl). ctrl sends a command while B is idle; within ~1 interval B's loop drains + implements it. No extra terminal, no daemon. Loop guards still apply. |
+| **T24** | **Scheduled-agent recipe** | Register the §10.4-B schedule for nick B; with no B session open, drop a handoff in inbox/B; on the next scheduled run it implements, commits, and moves the envelope to processed/. |
 
 ## 14. Out of scope (v1)
 
@@ -454,7 +506,7 @@ None blocking. Documented limitations:
 - Statusline wrapper re-spawns the original per render and cannot re-expand `${CLAUDE_*}` vars in it (§8) — warned, not solved, in v1.
 - Reaper TTL (5 min) hardcoded; may make configurable in v1.5.
 - Cross-machine `handoff --files` deferred to v1.5 transport work.
-- **Autodeliver cannot wake a fully-dormant worker** (§10.3): autonomy needs the worker in listen-mode (its `Stop` long-polls). A worker idle past its poll window picks up mail on its next `Stop`/prompt. True push-to-idle needs a daemon/wrapper — v2.
+- **Autodeliver cannot wake a fully-dormant worker** (§10.3): autonomy needs the worker in listen-mode (its `Stop` long-polls). A worker idle past its poll window picks up mail on its next `Stop`/prompt. Daemon-free workarounds: `/link watch` (self-polling, minutes) or a scheduled agent (hours) — §10.4. Waking an *arbitrary* idle session not in either mode needs the v2 listener daemon.
 - Autodeliver guard defaults (`D=8`, `K=10/5 min`, `WAIT=20 s`) are hardcoded in v1; may expose as config in v1.5.
 
 ## 16. Roadmap
