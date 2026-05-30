@@ -1,3 +1,4 @@
+import { pathToFileURL } from 'node:url';
 import * as bus from './bus-lib.mjs';
 
 export async function onPromptSubmit(input) {
@@ -12,7 +13,7 @@ export async function onPromptSubmit(input) {
   return bus.formatMail(envs);
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   let input = '';
   process.stdin.on('data', d => (input += d));
   process.stdin.on('end', async () => {

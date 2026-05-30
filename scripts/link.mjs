@@ -1,4 +1,5 @@
 // scripts/link.mjs
+import { pathToFileURL } from 'node:url';
 import * as bus from './bus-lib.mjs';
 
 // Each handler returns { code, stdout?, stderr? }. code 0 = ok, nonzero = error.
@@ -141,7 +142,7 @@ export async function run(verb, payload) {
   catch (e) { return { code: 2, stderr: e.message }; }
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   const verb = process.argv[2];
   let input = '';
   process.stdin.on('data', d => (input += d));

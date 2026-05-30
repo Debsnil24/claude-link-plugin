@@ -1,3 +1,4 @@
+import { pathToFileURL } from 'node:url';
 import * as bus from './bus-lib.mjs';
 import { join } from 'node:path';
 
@@ -43,6 +44,7 @@ export async function onStop(input) {
   }
   if (!allowed.length) return { stdout: '' };
   const drained = bus.drainSpecific(nick, allowed.map(e => e.id), 10);
+  if (!drained.length) return { stdout: '' };
   s.autodeliver.recent.push(Date.now());
   s.autodeliver.consecutive += 1;
   bus.writeSession(s);
@@ -50,7 +52,7 @@ export async function onStop(input) {
   return { decision: 'block', reason: bus.formatMail(drained), stdout: '' };
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   let input = '';
   process.stdin.on('data', d => (input += d));
   process.stdin.on('end', async () => {

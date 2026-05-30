@@ -1,3 +1,4 @@
+import { pathToFileURL } from 'node:url';
 import * as bus from './bus-lib.mjs';
 
 const REBIND_WINDOW_MS = 30 * 60_000;
@@ -19,7 +20,7 @@ export async function onSessionStart(input) {
   return '';
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   let input = '';
   process.stdin.on('data', d => (input += d));
   process.stdin.on('end', async () => {

@@ -1,3 +1,4 @@
+import { pathToFileURL } from 'node:url';
 import * as bus from './bus-lib.mjs';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -15,7 +16,7 @@ export async function linkSegment(input) {
   return count > 0 ? ` | link: ${nick} 📬 ${count}` : ` | link: ${nick}`;
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   let input = '';
   process.stdin.on('data', d => (input += d));
   process.stdin.on('end', async () => {

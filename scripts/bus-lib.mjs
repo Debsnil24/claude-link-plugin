@@ -391,10 +391,13 @@ export function installStatusline(linkCommand) {
   const settings = readSettings();
   const current = settings.statusLine?.command ?? null;
   const cfg = readConfig();
-  cfg.original_statusline = current; writeConfig(cfg);
+  // Only capture the original if we're not already installed — otherwise a second
+  // enable would save our own command as the "original" and spawn ourselves recursively.
+  const alreadyInstalled = typeof current === 'string' && current.includes('statusline-link.mjs');
+  if (!alreadyInstalled) { cfg.original_statusline = current; writeConfig(cfg); }
   settings.statusLine = { type: 'command', command: linkCommand };
   writeSettings(settings);
-  return { warned: typeof current === 'string' && /\$\{CLAUDE_/.test(current) };
+  return { warned: typeof cfg.original_statusline === 'string' && /\$\{CLAUDE_/.test(cfg.original_statusline) };
 }
 export function uninstallStatusline() {
   const settings = readSettings();
