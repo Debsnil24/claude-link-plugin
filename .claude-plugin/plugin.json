@@ -1,0 +1,8 @@
+{
+  "name": "claude-link",
+  "version": "0.1.0",
+  "description": "Cross-platform filesystem message bus linking multiple Claude Code sessions.",
+  "author": { "name": "Debsnil Samudra" },
+  "license": "MIT",
+  "keywords": ["claude-code", "multi-session", "messaging", "ipc"]
+}
