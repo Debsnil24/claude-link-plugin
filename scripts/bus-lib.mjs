@@ -29,7 +29,7 @@ export function readConfig() {
 }
 export function writeConfig(cfg) {
   mkdirSync(dirname(configPath()), { recursive: true });
-  writeFileSync(configPath(), JSON.stringify(cfg, null, 2) + '\n');
+  atomicWrite(configPath(), JSON.stringify(cfg, null, 2) + '\n');
 }
 
 import { randomBytes } from 'node:crypto';
@@ -63,14 +63,16 @@ export function validateNick(nick) {
   return nick;
 }
 export function xmlEscape(s) {
-  return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  return String(s)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
 
 import { renameSync, chmodSync, writeFileSync as fsWriteFileSync } from 'node:fs';
 import { basename, dirname as pathDirname } from 'node:path';
 
 export function atomicWrite(target, content) {
-  const tmp = join(pathDirname(target), '.' + basename(target) + '.tmp');
+  const tmp = join(pathDirname(target), '.' + basename(target) + '.' + randomBytes(4).toString('hex') + '.tmp');
   fsWriteFileSync(tmp, content);
   try { chmodSync(tmp, 0o600); } catch { /* no-op on Windows */ }
   renameSync(tmp, target);
@@ -182,6 +184,7 @@ export function reap() {
     if (Date.now() - new Date(s.last_seen).getTime() > REAP_MS) {
       try { unlinkSync(bindingPath(s.session_id)); } catch {}
       try { unlinkSync(sessionPath(s.nick)); } catch {}
+      try { unlinkSync(join(busRoot(), 'status', s.nick + '.json')); } catch {}
       appendLog({ actor: s.nick, action: 'reap' });
     }
   }
@@ -201,6 +204,8 @@ export function writeCount(nick) {
 }
 
 export function sendEnvelope(partial) {
+  validateNick(partial.to);
+  validateNick(partial.from);
   const id = ulid();
   const cfg = readConfig();
   const env = {
@@ -271,7 +276,6 @@ export function replay(nick, msgid) {
   return env;
 }
 
-export function blobPath(nick, env) { return env.body_ref ? env.body_ref : null; }
 
 export function formatMail(envs) {
   const parts = [`<incoming-mail count="${envs.length}">`];
