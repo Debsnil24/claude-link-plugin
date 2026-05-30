@@ -121,3 +121,68 @@ export function appendLog(entry) {
   const line = JSON.stringify({ ts: now(), target: null, msgid: null, ...entry }) + '\n';
   appendFileSync(file, line); // LF newline, append-only
 }
+
+import { readdirSync, unlinkSync } from 'node:fs';
+
+const REAP_MS = 5 * 60_000;
+
+function sessionPath(nick) { return join(busRoot(), 'sessions', nick + '.json'); }
+function bindingPath(sid) { return join(busRoot(), 'bindings', sid + '.nick'); }
+
+export function getSession(nick) {
+  const p = sessionPath(nick);
+  if (!existsSync(p)) return null;
+  try { return JSON.parse(readFileSync(p, 'utf8')); } catch { return null; }
+}
+export function listSessions() {
+  const d = join(busRoot(), 'sessions');
+  if (!existsSync(d)) return [];
+  return readdirSync(d).filter(f => f.endsWith('.json'))
+    .map(f => { try { return JSON.parse(readFileSync(join(d, f), 'utf8')); } catch { return null; } })
+    .filter(Boolean);
+}
+export function writeSession(s) { atomicWriteRetry(sessionPath(s.nick), JSON.stringify(s, null, 2)); }
+
+export function registerSession(nick, sid, cwd) {
+  validateNick(nick);
+  const s = {
+    v: 1, nick, session_id: sid, cwd, host: readConfig().host || 'local',
+    joined_at: now(), last_seen: now(), stop_hook_mode: 'off',
+    autodeliver: { from: [], recent: [], consecutive: 0, last_human_prompt_at: now() },
+  };
+  writeSession(s);
+  atomicWrite(bindingPath(sid), nick);
+  return s;
+}
+export function setBinding(sid, nick) { atomicWrite(bindingPath(sid), nick); }
+export function resolveNickBySession(sid) {
+  const p = bindingPath(sid);
+  if (!existsSync(p)) return null;
+  try { return readFileSync(p, 'utf8').trim(); } catch { return null; }
+}
+export function isNickLive(nick) {
+  const s = getSession(nick);
+  return !!s && (Date.now() - new Date(s.last_seen).getTime() <= REAP_MS);
+}
+export function heartbeat(nick, { humanPrompt = false } = {}) {
+  const s = getSession(nick);
+  if (!s) return;
+  s.last_seen = now();
+  if (humanPrompt) { s.autodeliver.consecutive = 0; s.autodeliver.last_human_prompt_at = now(); }
+  writeSession(s);
+}
+export function removeSession(nick) {
+  const s = getSession(nick);
+  if (s && s.session_id) { try { unlinkSync(bindingPath(s.session_id)); } catch {} }
+  try { unlinkSync(sessionPath(nick)); } catch {}
+  try { unlinkSync(join(busRoot(), 'status', nick + '.json')); } catch {}
+}
+export function reap() {
+  for (const s of listSessions()) {
+    if (Date.now() - new Date(s.last_seen).getTime() > REAP_MS) {
+      try { unlinkSync(bindingPath(s.session_id)); } catch {}
+      try { unlinkSync(sessionPath(s.nick)); } catch {}
+      appendLog({ actor: s.nick, action: 'reap' });
+    }
+  }
+}
