@@ -106,6 +106,21 @@ const handlers = {
     bus.appendLog({ actor: bus.resolveNickBySession(p.session_id) ?? 'system', action: 'gc' });
     return { code: 0, stdout: 'gc complete' };
   },
+  async ['stop-hook'](p) {
+    const nick = bus.resolveNickBySession(p.session_id);
+    if (!nick) return { code: 2, stderr: 'not joined' };
+    if (!['off', 'notify', 'autodeliver'].includes(p.mode)) {
+      return { code: 2, stderr: `mode must be off|notify|autodeliver` };
+    }
+    const s = bus.getSession(nick);
+    s.stop_hook_mode = p.mode;
+    if (Array.isArray(p.from)) s.autodeliver.from = p.from.filter(n => n !== nick); // no self-drive
+    bus.writeSession(s);
+    return { code: 0, stdout: `stop-hook mode = ${p.mode}` };
+  },
+  async ['enable-remote'](p) {
+    return { code: 2, stderr: `transport '${p.transport}' arrives in v1.5. Stay tuned.` };
+  },
 };
 
 export async function run(verb, payload) {
