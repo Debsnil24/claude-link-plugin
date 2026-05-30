@@ -186,3 +186,37 @@ export function reap() {
     }
   }
 }
+
+const BODY_SPILL_BYTES = 8192;
+
+export function countPending(nick) {
+  const inbox = join(busRoot(), 'inbox', nick);
+  if (!existsSync(inbox)) return 0;
+  return readdirSync(inbox).filter(f => f.endsWith('.json') && !f.startsWith('.')).length;
+}
+export function writeCount(nick) {
+  const inbox = join(busRoot(), 'inbox', nick);
+  mkdirSync(inbox, { recursive: true });
+  atomicWriteRetry(join(inbox, 'count'), String(countPending(nick)));
+}
+
+export function sendEnvelope(partial) {
+  const id = ulid();
+  const cfg = readConfig();
+  const env = {
+    v: 1, id, from: partial.from, from_host: cfg.host || 'local', to: partial.to,
+    kind: partial.kind || 'message', ts: now(), reply_to: partial.reply_to ?? null,
+    subject: partial.subject ?? '', body: partial.body ?? '', body_ref: null,
+    files: partial.files ?? [], task: partial.task ?? null,
+  };
+  const inbox = join(busRoot(), 'inbox', env.to);
+  mkdirSync(inbox, { recursive: true });
+  if (typeof env.body === 'string' && Buffer.byteLength(env.body, 'utf8') > BODY_SPILL_BYTES) {
+    atomicWrite(join(busRoot(), 'blobs', id), env.body);
+    env.body_ref = `blobs/${id}`;
+    delete env.body;
+  }
+  atomicWrite(join(inbox, `${id}-${env.from}.json`), JSON.stringify(env));
+  writeCount(env.to);
+  return id;
+}
