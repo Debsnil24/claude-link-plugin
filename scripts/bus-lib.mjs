@@ -89,3 +89,26 @@ export function atomicWriteRetry(target, content, tries = 5) {
     }
   }
 }
+
+import { mkdirSync as fsMkdirSync, rmdirSync, statSync } from 'node:fs';
+
+const STALE_LOCK_MS = 60_000;
+export function withLock(name, fn) {
+  const lockDir = join(busRoot(), 'locks', name + '.lock');
+  try {
+    fsMkdirSync(lockDir); // atomic create; throws EEXIST if held
+  } catch (e) {
+    if (e.code !== 'EEXIST') throw e;
+    // stale-lock breaker: remove if older than threshold, then retry once
+    try {
+      if (Date.now() - statSync(lockDir).mtimeMs > STALE_LOCK_MS) {
+        rmdirSync(lockDir);
+        fsMkdirSync(lockDir);
+      } else {
+        return false; // held + fresh → skip (best-effort)
+      }
+    } catch { return false; }
+  }
+  try { fn(); return true; }
+  finally { try { rmdirSync(lockDir); } catch { /* ignore */ } }
+}
