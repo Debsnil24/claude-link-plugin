@@ -54,3 +54,14 @@ export function ulid() {
   const randPart = encodeBase32(randomBytes(10), 16); // 80 bits → 16 chars
   return timePart + randPart;
 }
+
+const NICK_RE = /^[a-z][a-z0-9-]{0,31}$/;
+export function validateNick(nick) {
+  if (typeof nick !== 'string' || !NICK_RE.test(nick)) {
+    throw new Error(`invalid nick '${nick}': must match ${NICK_RE}`);
+  }
+  return nick;
+}
+export function xmlEscape(s) {
+  return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
