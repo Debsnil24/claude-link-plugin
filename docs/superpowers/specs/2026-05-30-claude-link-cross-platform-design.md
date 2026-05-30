@@ -543,4 +543,90 @@ None blocking. Documented limitations:
 
 - **v1** (this spec): Node, zero-dep, cross-OS local fs bus; commands, hooks, statusline; remote stub.
 - **v1.5:** `/link enable-remote relay` — maintainer-hosted Cloudflare Worker + pairing code, E2E-encrypted via pairing-derived key. Bake `host` into envelope routing. Cross-machine `handoff --files` embeds content or errors clearly.
-- **v2:** `/link enable-remote tailscale` / `libp2p`. Opt-in only; v1 footprint unchanged for users who skip. Optional **listener daemon/wrapper** to wake fully-dormant workers (true push, removing the listen-mode requirement of §10.3).
+- **v2:** `/link enable-remote tailscale` / `libp2p`. Opt-in only; v1 footprint unchanged for users who skip. Optional **listener daemon** that spawns and drives worker sessions — full design in §17 — to wake fully-dormant workers (true push, removing the listen-mode requirement of §10.3).
+
+---
+
+## 17. v2 listener daemon — design sketch
+
+> **Status:** v2 design, not built in v1. Recorded so v1 choices stay compatible. The v1 plugin works fully without this; the daemon is an **optional companion** users install only if they want wake-from-idle autonomy.
+
+### 17.1 Goal
+
+Remove the v1 limitation that a plugin can only act on a worker's *own* hook events. A long-running daemon **spawns and drives real Claude Code sessions**, so a command on the bus can be executed even when no session for that nick is open — without polling and without holding listen-windows.
+
+### 17.2 Why a separate component
+
+The v1 plugin is constrained to zero-dep, no-install, hook-only. A daemon is a different animal: a long-lived process the user starts deliberately. Keeping it separate preserves v1's clean install. The daemon **reuses the same filesystem bus** (§4.2) as its transport — it is just another bus participant that happens to be able to spawn sessions.
+
+### 17.3 Architecture
+
+```
+link-daemon (long-running Node process)
+├── bus watcher        # fs.watch on inbox/*/  (FSEvents/inotify/ReadDirectoryChangesW)
+├── session manager    # spawns + tracks worker sessions, keyed by nick
+├── router             # mail → the right worker's stdin
+└── audit/log          # every spawn, feed, exit → log/<date>.jsonl
+```
+
+**Event-driven, never polling.** The watcher fires on a new envelope; the daemon routes it to that nick's worker (spawning one if none alive); the worker does the work and idles or exits. **Zero model tokens when the bus is quiet** — no empty polls, no held turns. This is the most token-efficient autonomy mode in the whole design.
+
+### 17.4 Spawning route
+
+Primary route (cross-OS, **no native dependency**): spawn headless via the Agent SDK / CLI streaming interface —
+
+```
+claude -p --input-format stream-json --output-format stream-json --cwd <worker-cwd>
+```
+
+The daemon writes commands to the child's stdin as JSON and reads structured events from stdout (plain `child_process` + pipes; works on macOS/Linux/Windows). For a human-attachable TUI worker (optional), a pty route (`node-pty`/ConPTY, or tmux on Unix) can run the interactive client instead — this is the only place a native/optional dependency appears, and only if attach-and-take-over is wanted.
+
+### 17.5 Session lifecycle (configurable per nick)
+
+| Mode | Behavior | Use when |
+|---|---|---|
+| **spawn-per-task** | fresh session per command, exits when done | self-contained handoffs; cheapest context; clean isolation |
+| **keep-alive pool** | one persistent session per nick, fed successive commands | tasks need continuity/memory across commands |
+
+Default: spawn-per-task (smaller context, no liveness babysitting). Keep-alive is opt-in for stateful workers; the daemon owns its restart-on-crash and idle-timeout.
+
+### 17.6 Individuality guarantees
+
+Each spawned session is a **full, independent Claude Code session**: its own context window, `--cwd`, CLAUDE.md, MCP servers, skills, model, and permission mode. The daemon never merges or shares context — it only delivers mail to stdin and records output. This is the same sidecar contract as v1 (§1): the link carries messages, it is never shared memory.
+
+### 17.7 Security (stricter than v1)
+
+Daemon-spawned sessions run **unattended**, so the blast radius is larger:
+
+- **Allowlist required.** Only `autodeliver.from` nicks may trigger a spawn/feed; everything else stays queued for a human.
+- **Permission mode is explicit and conservative.** Daemon workers default to the user's normal permission prompts captured at `daemon start`. ⚠️ Running daemon workers with `--dangerously-skip-permissions` turns any allowlisted sender into unattended arbitrary code-exec — gated behind an explicit, separate opt-in flag with a loud warning.
+- **Full audit trail.** Every spawn, command fed, file touched, and exit is logged; `link daemon log` surfaces it.
+- **Single-user, single-machine** assumption holds in v2-local; cross-machine spawning (a remote bus message spawning a local session) is gated behind the v1.5 pairing/auth layer — a remote peer must be paired before it can drive a local daemon.
+
+### 17.8 Token model
+
+- Idle bus → **zero tokens** (watcher is an OS fs event, not a model call).
+- Command arrives → exactly one worker doing exactly the requested work; cost = the work, same as a human-typed turn.
+- No empty-poll tax (vs `/link watch`), no held listen-window turns (vs autodeliver §10.3). The daemon is strictly cheaper than both polling modes for the same coverage.
+
+### 17.9 Lifecycle commands (daemon CLI, separate from `/link`)
+
+```
+link daemon start [--workers nick:cwd,...] [--lifecycle spawn-per-task|keep-alive]
+link daemon stop
+link daemon status        # which workers alive, queue depth, last activity
+link daemon log [--n 50]  # audit trail
+```
+
+### 17.10 Relationship to v1 / graceful degradation
+
+- v1 plugin runs **unchanged** whether or not the daemon is installed.
+- If the daemon is down, mail simply queues on the bus and is delivered the v1 way (next prompt / listen-mode / watch) — no message loss.
+- The daemon consumes the same envelopes and writes the same `processed/` + `log/` — a worker can be daemon-driven on one machine and human-driven on another against the same bus semantics.
+
+### 17.11 Open questions (v2)
+
+- Concurrency cap: max simultaneous spawned workers before queueing (resource/token guardrail).
+- Crash/restart policy for keep-alive workers; idle-timeout before reaping a pooled session.
+- Whether the daemon should expose `TeammateIdle`-style hooks for quality gates, mirroring Agent Teams.
+- Distribution: standalone binary vs `npx link-daemon` vs bundled-but-dormant in the plugin repo.
