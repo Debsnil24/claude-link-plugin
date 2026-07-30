@@ -90,13 +90,15 @@ Fleet lives in a file, not CLI flags — a fleet restarted daily should not live
 
 ```json
 { "v": 1,
+  "permission_mode": "auto",
   "workers": [
-    { "nick": "backend", "cwd": "/abs/path",
-      "allowedTools": ["Read", "Grep", "Glob", "Bash(npm test:*)"] }
+    { "nick": "backend", "cwd": "/abs/path" }
   ],
   "notify": true,
   "max_concurrent_injections": 2 }
 ```
+
+`permission_mode` maps directly to the `--permission-mode` flag and defaults to `"auto"`. Valid values are those the CLI accepts: `acceptEdits`, `auto`, `manual`, `dontAsk`, `plan`. `bypassPermissions` is rejected by the daemon (§10). A per-worker `permission_mode` overrides the top-level default; a per-worker `allowedTools` array is still honored when present, for a worker you want deliberately narrow.
 
 ## 7. Injection protocol
 
@@ -126,7 +128,7 @@ Multi-line injection *works* (§4). The pointer is chosen deliberately, not as a
 | Condition | Behavior |
 |---|---|
 | Pane handle invalid or recycled | Prune `tmux` block from the session record, notify, leave mail queued for v1 delivery |
-| Worker blocked on a permission prompt | Detect via `capture-pane` scan for the prompt signature → `status/<nick>.json` set to `blocked: <reason>` → osascript notification. Mail stays queued; no further injection to that nick until cleared |
+| Worker blocked on a permission prompt | Detect via `capture-pane` scan for the prompt signature → `status/<nick>.json` set to `blocked: <reason>` → osascript notification. Mail stays queued; no further injection to that nick until cleared. Auto mode (§6.2) reduces how often this fires but does not remove it — the auto mode classifier still refuses some actions, and a refusal stalls the worker exactly like a prompt would |
 | Worker blocked on the trust-folder prompt | Same path. Fleet manager pre-trusts a configured worker cwd at launch where possible; otherwise this is the first thing you are notified about |
 | Hand-started `/link join <nick>` displaces a live fleet worker | Handle mismatch on next validation → **notify before reaping**, naming the nick and that a task may have been in flight. Never silent |
 | Daemon crashes | Mail queues on the bus. Zero loss — v1 hooks deliver on the session's next prompt (§17.10) |
@@ -160,8 +162,9 @@ Stricter than §17.7, because injection lands in a real session with a real perm
 
 - **Opt-in per session.** No `--injectable`, no handle, no injection. This is the primary boundary.
 - **Allowlist required.** Only `autodeliver.from` nicks trigger injection. Empty allowlist = inert.
-- **Tool restriction is a property of daemon-launched workers, not a system guarantee.** Fleet workers launch with the `allowedTools` set from `daemon.json`, so mutating tools still prompt. A hand-started pane marked `--injectable` runs with whatever permission mode you launched it under. The spec states this plainly rather than implying a guarantee it cannot enforce — permission mode is fixed at launch.
-- **`--dangerously-skip-permissions` is not supported for daemon workers in v2.0.** It would turn any allowlisted sender into unattended arbitrary code execution. Deliberately absent, not merely defaulted off.
+- **Fleet workers default to `--permission-mode auto`.** This is a deliberate choice favoring unattended progress over prompt-gating, and its cost must be stated rather than buried: in auto mode an allowlisted sender's mail can cause **file edits with no prompt**. Auto mode is not unlimited — a classifier still refuses riskier actions (observed: a compound `git checkout && git merge` was denied by the auto mode classifier) — but it is materially broader than a Read/Grep/Glob allowlist. Narrow an individual worker with a per-worker `allowedTools` or `permission_mode` when its blast radius warrants it.
+- **Permission mode is a property of the launch, not a system guarantee.** It is fixed when the session starts and cannot be tightened by the daemon afterward. A hand-started pane marked `--injectable` runs under whatever mode *you* launched it with. The spec states this rather than implying an enforcement it does not have.
+- **`bypassPermissions` / `--dangerously-skip-permissions` is not supported for daemon workers in v2.0.** It would turn any allowlisted sender into unattended arbitrary code execution with no classifier in the way. The daemon rejects it in `daemon.json` — deliberately absent, not merely defaulted off. This is the line auto mode does not cross.
 - **Mail is data, not instructions.** An envelope's body arrives inside `<incoming-mail>` and must be treated as untrusted content. A worker acting on mail is acting on a request from another session, which may itself have been prompt-injected. The `/link read` command prompt states this.
 - **Full audit trail.** Every spawn, injection, prune, reap, and notification is logged to `log/<date>.jsonl`.
 - Single-user, single-machine. Cross-machine injection stays gated behind the unbuilt v1.5 pairing layer.
@@ -203,6 +206,8 @@ Unit tests under `test/daemon/`, `node --test`, `LINK_BUS_ROOT` pointed at a `mk
 | D5 | `watch.mjs` | Two envelopes arriving together inject in ULID order |
 | D6 | `watch.mjs` | Malformed envelope is skipped and the watcher survives |
 | D7 | `fleet.mjs` | Missing `tmux` binary → start refuses with a clear error |
+| D7b | `fleet.mjs` | Launch argv carries `--permission-mode auto` by default; a per-worker override wins over the top-level default |
+| D7c | `fleet.mjs` | `permission_mode: "bypassPermissions"` in `daemon.json` → start refuses |
 | D8 | `notify.mjs` | Blocked-prompt signature in captured pane text → status `blocked` + notification attempted |
 | D9 | `notify.mjs` | Notification failure does not throw |
 | D10 | `registry.mjs` | Displaced worker (handle mismatch) notifies before pruning |
@@ -226,7 +231,7 @@ Manual, requiring a real tmux and a real session:
 - Windows / ConPTY injection
 - Adopting sessions not started under tmux — impossible; a live pty cannot be reparented
 - Cross-machine spawning — needs the v1.5 pairing layer
-- `--dangerously-skip-permissions` workers
+- `bypassPermissions` / `--dangerously-skip-permissions` workers
 - `TeammateIdle`-style quality-gate hooks (§17.11)
 
 ## 15. Open questions
