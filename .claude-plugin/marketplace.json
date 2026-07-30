@@ -1,0 +1,19 @@
+{
+  "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
+  "name": "claude-link",
+  "description": "Cross-platform filesystem message bus linking multiple Claude Code sessions.",
+  "owner": {
+    "name": "Debsnil Samudra",
+    "url": "https://github.com/Debsnil24"
+  },
+  "plugins": [
+    {
+      "name": "claude-link",
+      "description": "Link multiple Claude Code sessions so they can message each other, hand off tasks, and broadcast status.",
+      "source": "./",
+      "version": "0.1.0",
+      "category": "productivity",
+      "tags": ["multi-session", "messaging", "ipc", "cross-platform"]
+    }
+  ]
+}
