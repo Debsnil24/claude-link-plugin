@@ -33,7 +33,7 @@ test('D5: two envelopes arriving together deliver in ULID order', async () => {
   const run = (args) => { if (args[3] === '-l') typed.push(args[4]); return ''; };
   const results = deliverPending(SESSION, { run, panes: LIVE });
   assert.deepEqual(results.map(r => r.msgid), ['01AAA', '01BBB']);
-  assert.deepEqual(typed, ['/link read 01AAA', '/link read 01BBB']);
+  assert.deepEqual(typed, ['/claude-link:link:read 01AAA', '/claude-link:link:read 01BBB']);
 });
 
 test('D6: a malformed envelope is skipped and the good one still delivers', async () => {
@@ -43,7 +43,7 @@ test('D6: a malformed envelope is skipped and the good one still delivers', asyn
   const typed = [];
   const run = (args) => { if (args[3] === '-l') typed.push(args[4]); return ''; };
   const results = deliverPending(SESSION, { run, panes: LIVE });
-  assert.deepEqual(typed, ['/link read 01BBB']);
+  assert.deepEqual(typed, ['/claude-link:link:read 01BBB']);
   assert.deepEqual(results.map(r => r.msgid), ['01BBB']);
 });
 
@@ -72,7 +72,7 @@ test('in-flight guard: the same envelope is not injected twice across ticks', as
   const run = (args) => { if (args[3] === '-l') typed.push(args[4]); return ''; };
   deliverPending(SESSION, { run, panes: LIVE });   // tick 1
   deliverPending(SESSION, { run, panes: LIVE });   // tick 2, envelope still on disk
-  assert.deepEqual(typed, ['/link read 01AAA']);
+  assert.deepEqual(typed, ['/claude-link:link:read 01AAA']);
 });
 
 test('in-flight entries expire so a genuinely undelivered envelope retries', async () => {
@@ -83,5 +83,5 @@ test('in-flight entries expire so a genuinely undelivered envelope retries', asy
   const run = (args) => { if (args[3] === '-l') typed.push(args[4]); return ''; };
   deliverPending(SESSION, { run, panes: LIVE, now: 0 });
   deliverPending(SESSION, { run, panes: LIVE, now: 120_000 });  // past the TTL
-  assert.deepEqual(typed, ['/link read 01AAA', '/link read 01AAA']);
+  assert.deepEqual(typed, ['/claude-link:link:read 01AAA', '/claude-link:link:read 01AAA']);
 });

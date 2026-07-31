@@ -24,7 +24,7 @@ test('D3: emits C-u, the literal pointer line, then Enter, in order', async () =
   assert.equal(r.ok, true);
   assert.deepEqual(calls, [
     ['send-keys', '-t', '%3', 'C-u'],
-    ['send-keys', '-t', '%3', '-l', '/link read 01ABC'],
+    ['send-keys', '-t', '%3', '-l', '/claude-link:link:read 01ABC'],
     ['send-keys', '-t', '%3', 'Enter'],
   ]);
 });
@@ -66,4 +66,22 @@ test('D2: stale handle refuses to inject and nothing is typed', async () => {
   assert.equal(r.ok, false);
   assert.match(r.reason, /stale handle/);
   assert.deepEqual(calls, []);
+});
+
+test('inject types the plugin-qualified read command, not the bare one', async () => {
+  const { injectPointer, READ_COMMAND } = await import('../../scripts/daemon/inject.mjs');
+  const calls = [];
+  const run = (args) => { calls.push(args); return ''; };
+  injectPointer(SESSION, { id: '01ABC', from: 'ctrl' }, { run, panes: LIVE });
+  assert.deepEqual(calls[1], ['send-keys', '-t', '%3', '-l', '/claude-link:link:read 01ABC']);
+  assert.equal(READ_COMMAND, '/claude-link:link:read');
+});
+
+test('the read command name is overridable', async () => {
+  const { injectPointer } = await import('../../scripts/daemon/inject.mjs');
+  const calls = [];
+  const run = (args) => { calls.push(args); return ''; };
+  injectPointer(SESSION, { id: '01ABC', from: 'ctrl' },
+    { run, panes: LIVE, readCommand: '/link:read' });
+  assert.deepEqual(calls[1], ['send-keys', '-t', '%3', '-l', '/link:read 01ABC']);
 });

@@ -25,7 +25,7 @@ function tick(deps = {}) {
       if (!prev || prev.text !== `blocked: ${reason}`) markBlocked(s.nick, reason, deps.spawn);
       continue;
     }
-    deliverPending(s, { ...deps, panes });
+    deliverPending(s, { ...deps, panes, readCommand: readDaemonConfig().read_command });
   }
 }
 

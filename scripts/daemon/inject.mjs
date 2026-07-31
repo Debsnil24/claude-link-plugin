@@ -3,6 +3,12 @@ import { listPanes, sendKeys, defaultRun } from './tmux.mjs';
 import { handleMatches } from './registry.mjs';
 import * as bus from '../bus-lib.mjs';
 
+// Claude Code namespaces plugin commands as <plugin>:<dir>:<file>, so the
+// resolvable name for commands/link/read.md in plugin "claude-link" is
+// /claude-link:link:read. A bare "/link read" is an unknown command.
+// Overridable per call via deps.readCommand (daemon.json `read_command`).
+export const READ_COMMAND = '/claude-link:link:read';
+
 export function senderAllowed(session, fromNick) {
   const from = session?.autodeliver?.from;
   return Array.isArray(from) && from.includes(fromNick);
@@ -24,7 +30,8 @@ export function injectPointer(session, envelope, deps = {}) {
 
   const pane = session.tmux.pane_id;
   sendKeys(pane, 'C-u', {}, run);                                      // reset dirty input (Ctrl+Y recovers)
-  sendKeys(pane, `/link read ${envelope.id}`, { literal: true }, run); // pointer, not payload
+  const readCmd = deps.readCommand || READ_COMMAND;
+  sendKeys(pane, `${readCmd} ${envelope.id}`, { literal: true }, run);  // pointer, not payload
   sendKeys(pane, 'Enter', {}, run);
 
   try { bus.appendLog({ actor: 'daemon', action: 'inject', target: session.nick, msgid: envelope.id }); } catch {}
