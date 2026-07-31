@@ -32,7 +32,10 @@ scripts/bus-lib.mjs          shared library — all filesystem primitives
 scripts/link.mjs             verb dispatcher (reads JSON stdin)
 scripts/on-*.mjs             the three hook scripts
 scripts/statusline-link.mjs  statusline wrapper
+scripts/daemon/*.mjs         v2 daemon modules (tmux seam, registry, inject, notify, fleet, watch)
+scripts/link-daemon.mjs      daemon CLI — separate binary, not part of the zero-install plugin
 test/*.test.mjs              node:test suites (one per unit)
+test/daemon/*.test.mjs       daemon suites; all stub the tmux seam, none spawn a process
 docs/superpowers/{specs,plans}/
 ```
 
