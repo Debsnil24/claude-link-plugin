@@ -39,7 +39,7 @@ const handlers = {
     try { ({ started, adopted } = startFleet(cfg, deps)); }
     catch (e) { return { code: 2, stderr: e.message }; }
 
-    // A freshly launched fleet worker has NOT run `/link join --injectable` yet, so
+    // A freshly launched fleet worker has NOT run `/cclink:join --injectable` yet, so
     // injectableSessions() is empty right now. Watchers must be (re)attached as nicks
     // register, and the daemon must stay resident meanwhile — hence the sessions
     // watcher plus a periodic tick, not a one-shot scan.

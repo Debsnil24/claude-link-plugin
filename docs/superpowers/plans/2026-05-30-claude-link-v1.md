@@ -34,7 +34,7 @@ claude-link-plugin/
 │   ├── on-session-start.mjs          # Task 16
 │   ├── on-stop.mjs                   # Task 16
 │   └── statusline-link.mjs           # Task 17
-├── commands/link/*.md                # Task 18 (16 files)
+├── commands/*.md                # Task 18 (16 files)
 ├── test/*.test.mjs                   # alongside each task
 ├── README.md                         # Task 19
 └── LICENSE                           # Task 19
@@ -1339,9 +1339,9 @@ Add these handlers inside the `handlers` object in `scripts/link.mjs` (after `le
 ```js
   async send(p) {
     const from = bus.resolveNickBySession(p.session_id);
-    if (!from) return { code: 2, stderr: 'not joined — run /link join <nick>' };
+    if (!from) return { code: 2, stderr: 'not joined — run /cclink:join <nick>' };
     bus.heartbeat(from);
-    if (!bus.getSession(p.to)) return { code: 2, stderr: `no session named '${p.to}'. Run /link who` };
+    if (!bus.getSession(p.to)) return { code: 2, stderr: `no session named '${p.to}'. Run /cclink:who` };
     if (!bus.isNickLive(p.to)) { /* warn-but-allow: queued for return */ }
     const id = bus.sendEnvelope({ from, to: p.to, kind: 'message', subject: p.subject ?? '', body: p.body ?? '' });
     bus.appendLog({ actor: from, action: 'send', target: p.to, msgid: id });
@@ -1349,9 +1349,9 @@ Add these handlers inside the `handlers` object in `scripts/link.mjs` (after `le
   },
   async handoff(p) {
     const from = bus.resolveNickBySession(p.session_id);
-    if (!from) return { code: 2, stderr: 'not joined — run /link join <nick>' };
+    if (!from) return { code: 2, stderr: 'not joined — run /cclink:join <nick>' };
     bus.heartbeat(from);
-    if (!bus.getSession(p.to)) return { code: 2, stderr: `no session named '${p.to}'. Run /link who` };
+    if (!bus.getSession(p.to)) return { code: 2, stderr: `no session named '${p.to}'. Run /cclink:who` };
     const files = p.files ?? [];
     for (const f of files) { if (!bus.fileExists(f)) return { code: 2, stderr: `file does not exist on sender: ${f}` }; }
     const id = bus.sendEnvelope({ from, to: p.to, kind: 'handoff', subject: p.subject ?? '',
@@ -1361,7 +1361,7 @@ Add these handlers inside the `handlers` object in `scripts/link.mjs` (after `le
   },
   async reply(p) {
     const from = bus.resolveNickBySession(p.session_id);
-    if (!from) return { code: 2, stderr: 'not joined — run /link join <nick>' };
+    if (!from) return { code: 2, stderr: 'not joined — run /cclink:join <nick>' };
     bus.heartbeat(from);
     const orig = bus.readEnvelope(from, p.msgid); // checks processed AND pending
     if (!orig) return { code: 2, stderr: `no message '${p.msgid}' in your inbox` };
@@ -1372,7 +1372,7 @@ Add these handlers inside the `handlers` object in `scripts/link.mjs` (after `le
   },
   async status(p) {
     const nick = bus.resolveNickBySession(p.session_id);
-    if (!nick) return { code: 2, stderr: 'not joined — run /link join <nick>' };
+    if (!nick) return { code: 2, stderr: 'not joined — run /cclink:join <nick>' };
     bus.heartbeat(nick);
     bus.writeStatus(nick, p.text ?? '');
     bus.appendLog({ actor: nick, action: 'status' });
@@ -1767,7 +1767,7 @@ export async function onStop(input) {
 
   if (s.stop_hook_mode === 'notify') {
     return { stdout: bus.countPending(nick) > 0
-      ? `<system-reminder>You have ${bus.countPending(nick)} new link messages. Run /link inbox to view, or they'll appear on your next prompt.</system-reminder>`
+      ? `<system-reminder>You have ${bus.countPending(nick)} new link messages. Run /cclink:inbox to view, or they'll appear on your next prompt.</system-reminder>`
       : '' };
   }
 
@@ -2016,7 +2016,7 @@ git commit -m "feat: statusline wrapper + enable/disable-statusline"
 ### Task 18: Command markdown files
 
 **Files:**
-- Create: `commands/link/*.md` (16 files)
+- Create: `commands/*.md` (16 files)
 - Test: `test/commands.test.mjs`
 
 Each command file instructs Claude to build a JSON payload and pipe it to `link.mjs <verb>` over stdin (per spec §5). The `session_id` comes from the hook environment; commands tell Claude to include it.
@@ -2030,7 +2030,7 @@ import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 
 test('all 16 link commands exist and reference link.mjs', () => {
-  const dir = new URL('../commands/link/', import.meta.url);
+  const dir = new URL('../commands/', import.meta.url);
   const files = readdirSync(dir).filter(f => f.endsWith('.md'));
   const expected = ['join','leave','send','handoff','reply','status','who','inbox','read','replay','tail','gc','stop-hook','watch','enable-statusline','disable-statusline','enable-remote'];
   for (const v of expected) assert.ok(files.includes(`${v}.md`), `missing ${v}.md`);
@@ -2048,13 +2048,13 @@ test('all 16 link commands exist and reference link.mjs', () => {
 - [ ] **Step 2: Run test to verify it fails**
 
 Run: `node --test test/commands.test.mjs`
-Expected: FAIL — directory `commands/link/` does not exist.
+Expected: FAIL — directory `commands/` does not exist.
 
 - [ ] **Step 3: Create the command files**
 
 Create each file below — all 17 are given in full (16 verbs that pipe to `link.mjs`, plus `watch` which starts a `/loop`).
 
-`commands/link/join.md`:
+`commands/join.md`:
 ```markdown
 ---
 description: Join the link bus under a nickname so other sessions can reach you.
@@ -2068,7 +2068,7 @@ echo '{"nick":"<nick>","session_id":"<session_id>","cwd":"<cwd>"}' | node "${CLA
 Report the result (or the error) to the user.
 ```
 
-`commands/link/send.md`:
+`commands/send.md`:
 ```markdown
 ---
 description: Send a free-text message to another linked session.
@@ -2082,7 +2082,7 @@ echo '{"session_id":"<session_id>","to":"<to>","body":"<message>"}' | node "${CL
 The `body` is JSON-encoded, so quoting/special characters are safe. Report the result.
 ```
 
-`commands/link/handoff.md`:
+`commands/handoff.md`:
 ```markdown
 ---
 description: Hand off a structured task (goal, constraints, files) to another session.
@@ -2096,7 +2096,7 @@ echo '{"session_id":"<session_id>","to":"<to>","goal":"<goal>","constraints":"<c
 Files must be absolute paths that exist locally. Report the result.
 ```
 
-`commands/link/reply.md`:
+`commands/reply.md`:
 ```markdown
 ---
 description: Reply to a message by its id.
@@ -2108,7 +2108,7 @@ echo '{"session_id":"<session_id>","msgid":"<msgid>","body":"<message>"}' | node
 Report the result.
 ```
 
-`commands/link/status.md`:
+`commands/status.md`:
 ```markdown
 ---
 description: Broadcast your current status to other sessions.
@@ -2119,7 +2119,7 @@ echo '{"session_id":"<session_id>","text":"<status>"}' | node "${CLAUDE_PLUGIN_R
 ```
 ```
 
-`commands/link/who.md`:
+`commands/who.md`:
 ```markdown
 ---
 description: List live linked sessions.
@@ -2130,7 +2130,7 @@ echo '{"session_id":"<session_id>"}' | node "${CLAUDE_PLUGIN_ROOT}/scripts/link.
 Show the table to the user.
 ```
 
-`commands/link/inbox.md`:
+`commands/inbox.md`:
 ```markdown
 ---
 description: List pending mail in your inbox.
@@ -2140,7 +2140,7 @@ echo '{"session_id":"<session_id>"}' | node "${CLAUDE_PLUGIN_ROOT}/scripts/link.
 ```
 ```
 
-`commands/link/read.md`:
+`commands/read.md`:
 ```markdown
 ---
 description: Read a message by id (moves it out of pending).
@@ -2152,7 +2152,7 @@ echo '{"session_id":"<session_id>","msgid":"<msgid>"}' | node "${CLAUDE_PLUGIN_R
 If the message references a `body_ref` blob path, read that file to show the full body.
 ```
 
-`commands/link/replay.md`:
+`commands/replay.md`:
 ```markdown
 ---
 description: Move a processed message back to pending so it re-appears next prompt.
@@ -2163,7 +2163,7 @@ echo '{"session_id":"<session_id>","msgid":"<msgid>"}' | node "${CLAUDE_PLUGIN_R
 ```
 ```
 
-`commands/link/tail.md`:
+`commands/tail.md`:
 ```markdown
 ---
 description: Print recent bus log entries.
@@ -2174,7 +2174,7 @@ echo '{"session_id":"<session_id>","n":20}' | node "${CLAUDE_PLUGIN_ROOT}/script
 ```
 ```
 
-`commands/link/gc.md`:
+`commands/gc.md`:
 ```markdown
 ---
 description: Garbage-collect old processed mail, orphan blobs, and stale temp files.
@@ -2184,7 +2184,7 @@ echo '{"session_id":"<session_id>"}' | node "${CLAUDE_PLUGIN_ROOT}/scripts/link.
 ```
 ```
 
-`commands/link/leave.md`:
+`commands/leave.md`:
 ```markdown
 ---
 description: Leave the link bus (deregister this session).
@@ -2194,7 +2194,7 @@ echo '{"session_id":"<session_id>"}' | node "${CLAUDE_PLUGIN_ROOT}/scripts/link.
 ```
 ```
 
-`commands/link/stop-hook.md`:
+`commands/stop-hook.md`:
 ```markdown
 ---
 description: Set Stop-hook mode (off|notify|autodeliver) for this session.
@@ -2208,7 +2208,7 @@ echo '{"session_id":"<session_id>","mode":"<mode>","from":["<nick>"]}' | node "$
 Warn the user that autodeliver lets allowlisted senders drive this session; never combine with --dangerously-skip-permissions unless senders are fully trusted.
 ```
 
-`commands/link/enable-statusline.md`:
+`commands/enable-statusline.md`:
 ```markdown
 ---
 description: Add the link segment (nick + mail count) to your statusline.
@@ -2219,7 +2219,7 @@ echo '{"session_id":"<session_id>"}' | node "${CLAUDE_PLUGIN_ROOT}/scripts/link.
 Relay any warning about ${CLAUDE_*} variables in the original statusline.
 ```
 
-`commands/link/disable-statusline.md`:
+`commands/disable-statusline.md`:
 ```markdown
 ---
 description: Remove the link segment from your statusline.
@@ -2229,7 +2229,7 @@ echo '{"session_id":"<session_id>"}' | node "${CLAUDE_PLUGIN_ROOT}/scripts/link.
 ```
 ```
 
-`commands/link/enable-remote.md`:
+`commands/enable-remote.md`:
 ```markdown
 ---
 description: (v1 stub) Enable a remote transport — arrives in v1.5.
@@ -2241,7 +2241,7 @@ echo '{"transport":"<transport>"}' | node "${CLAUDE_PLUGIN_ROOT}/scripts/link.mj
 This is a stub in v1; relay the "arrives in v1.5" message.
 ```
 
-`commands/link/watch.md`:
+`commands/watch.md`:
 ```markdown
 ---
 description: Put this session into daemon-free poll mode (drain + act every interval).
@@ -2263,7 +2263,7 @@ Expected: PASS (1 test) — all 17 files present, all but `watch.md` reference `
 - [ ] **Step 5: Commit**
 
 ```bash
-git add commands/link/ test/commands.test.mjs
+git add commands/ test/commands.test.mjs
 git commit -m "feat: /link command markdown files (17 verbs)"
 ```
 
@@ -2282,7 +2282,7 @@ Expected: PASS — all test files green.
 
 - [ ] **Step 2: Write README and LICENSE**
 
-`README.md` — cover: what it is, install (`/plugin marketplace add … && /plugin install claude-link`), quick start (`/link join`, `/link send`, `/link who`), the three Stop-hook modes, `/link watch`, the daemon-free polling options, token-cost note, and "requires Node.js (ships with Claude Code); no other dependencies; works on macOS/Linux/Windows." Link to the spec.
+`README.md` — cover: what it is, install (`/plugin marketplace add … && /plugin install claude-link`), quick start (`/cclink:join`, `/cclink:send`, `/cclink:who`), the three Stop-hook modes, `/cclink:watch`, the daemon-free polling options, token-cost note, and "requires Node.js (ships with Claude Code); no other dependencies; works on macOS/Linux/Windows." Link to the spec.
 
 `LICENSE` — MIT, author Debsnil Samudra, year 2026.
 

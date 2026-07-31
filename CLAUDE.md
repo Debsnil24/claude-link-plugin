@@ -26,7 +26,7 @@ Guidance for Claude Code working in this repository.
 
 ```
 .claude-plugin/plugin.json   manifest (name, version, declares components)
-commands/link/*.md           the /link slash commands (one per verb)
+commands/*.md           the /link slash commands (one per verb)
 hooks/hooks.json             registers UserPromptSubmit + SessionStart + Stop
 scripts/bus-lib.mjs          shared library — all filesystem primitives
 scripts/link.mjs             verb dispatcher (reads JSON stdin)

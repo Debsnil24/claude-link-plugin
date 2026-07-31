@@ -22,7 +22,7 @@ Each session keeps its own CLAUDE.md, history, working directory, and context. T
 
 - Shared scratchpad / shared memory across sessions.
 - Autonomous Claude-initiated *sends* in v1 (a user types every send). Note: opt-in **auto-delivery** — a worker session auto-acting on messages it *receives* — is supported (§10.3). Emitting a message is always user-initiated; only the receiving side can be made autonomous.
-- Pushing work into a **fully dormant** worker via a custom daemon. A plugin has no daemon and can only act on the worker's own hook events. Daemon-free autonomy is supported through listen-mode (§10.3), `/link watch` self-polling, and scheduled agents (§10.4); waking an *arbitrary* not-watched idle session is a v2 wrapper concern.
+- Pushing work into a **fully dormant** worker via a custom daemon. A plugin has no daemon and can only act on the worker's own hook events. Daemon-free autonomy is supported through listen-mode (§10.3), `/cclink:watch` self-polling, and scheduled agents (§10.4); waking an *arbitrary* not-watched idle session is a v2 wrapper concern.
 - Remote / cross-machine linking in v1 (stubbed, deferred to v1.5+).
 - Authentication, encryption, multi-tenant isolation (single user, single machine).
 - Search across messages, GUI, dashboards, receipts, message TTL.
@@ -131,7 +131,7 @@ busWho()                  // → returns session list
 busLog(entry)
 ```
 
-Each dispatches on `LINK_TRANSPORT` env (default `fs`). v1 implements only `fs`. `relay`/`tailscale`/`libp2p` branches throw a "arrives in v1.5; run /link enable-remote" error (exit 2). `/link enable-remote <transport>` is a v1 stub that prints "coming in v1.5".
+Each dispatches on `LINK_TRANSPORT` env (default `fs`). v1 implements only `fs`. `relay`/`tailscale`/`libp2p` branches throw a "arrives in v1.5; run /cclink:enable-remote" error (exit 2). `/cclink:enable-remote <transport>` is a v1 stub that prints "coming in v1.5".
 
 ### 4.6 Config
 
@@ -214,23 +214,23 @@ All under `/link`. Each `.md` builds a JSON payload and pipes it to `link.mjs <v
 
 | Command | Args | Behavior | Writes |
 |---|---|---|---|
-| `/link join <nick>` | nick | Registers session. Reaps stale. Errors if nick held by a live session. | sessions/, bindings/, log/ |
-| `/link leave` | — | Deregisters. Removes own sessions/, bindings/, status/. Inbox preserved. | unlinks |
-| `/link send <to> "<msg>"` | to, msg | Drops message envelope into inbox/<to>/. Spills body >8 KB to blobs/. | inbox/<to>/, log/ |
-| `/link handoff <to> "<goal>" [--files a,b] [--constraints "..."]` | to, goal, files?, constraints? | Structured task envelope. Validates file paths exist on sender fs. | inbox/<to>/, log/ |
-| `/link reply <msgid> "<msg>"` | msgid, msg | Resolves `from` from the original envelope — checks **both** `processed/<msgid>.json` and pending inbox. Sends back. | inbox/<from>/, log/ |
-| `/link status "<text>"` | text | Atomic overwrite of own status/<nick>.json. | status/, log/ |
-| `/link who` | — | Lists live sessions (cwd, last_seen age, status). Reaps stale during scan (takes reaper lock). | reaps stale |
-| `/link inbox [--all]` | flag? | Lists pending mail. `--all` adds last 50 processed. Read-only. | — |
-| `/link read <msgid>` | msgid | Prints full envelope. Resolves `body_ref` blob. Moves to processed/ if pending; decrements count. | moves |
-| `/link replay <msgid>` | msgid | Moves processed/<msgid> back to inbox. Re-injected next prompt. | moves |
-| `/link tail [--n 20]` | n? | Print recent log entries. Read-only. | — |
-| `/link watch [--interval 5m]` | interval? | Puts THIS session into daemon-free poll mode: sets up a `/loop` that drains the inbox and acts on allowlisted commands every interval (§10.4). Requires `stop_hook_mode = autodeliver` for auto-action. | — (drives /loop) |
-| `/link gc` | — | Deletes processed/* >30 days, orphan .tmp >5 min, **and orphan blobs/** with no referencing envelope. | unlinks |
-| `/link stop-hook off\|notify\|autodeliver [--from a,b]` | mode, from? | Sets per-session Stop-hook mode (§10.3). `notify` = reminder only; `autodeliver` = worker auto-acts on messages from `--from` allowlist. Default off. | sessions/<nick>.json |
-| `/link enable-statusline` | — | Installs the link statusline wrapper (§8). Reversible. | settings.json, config |
-| `/link disable-statusline` | — | Restores original statusline. | settings.json, config |
-| `/link enable-remote <transport>` | transport | **v1 stub** — prints "coming in v1.5". | — |
+| `/cclink:join <nick>` | nick | Registers session. Reaps stale. Errors if nick held by a live session. | sessions/, bindings/, log/ |
+| `/cclink:leave` | — | Deregisters. Removes own sessions/, bindings/, status/. Inbox preserved. | unlinks |
+| `/cclink:send <to> "<msg>"` | to, msg | Drops message envelope into inbox/<to>/. Spills body >8 KB to blobs/. | inbox/<to>/, log/ |
+| `/cclink:handoff <to> "<goal>" [--files a,b] [--constraints "..."]` | to, goal, files?, constraints? | Structured task envelope. Validates file paths exist on sender fs. | inbox/<to>/, log/ |
+| `/cclink:reply <msgid> "<msg>"` | msgid, msg | Resolves `from` from the original envelope — checks **both** `processed/<msgid>.json` and pending inbox. Sends back. | inbox/<from>/, log/ |
+| `/cclink:status "<text>"` | text | Atomic overwrite of own status/<nick>.json. | status/, log/ |
+| `/cclink:who` | — | Lists live sessions (cwd, last_seen age, status). Reaps stale during scan (takes reaper lock). | reaps stale |
+| `/cclink:inbox [--all]` | flag? | Lists pending mail. `--all` adds last 50 processed. Read-only. | — |
+| `/cclink:read <msgid>` | msgid | Prints full envelope. Resolves `body_ref` blob. Moves to processed/ if pending; decrements count. | moves |
+| `/cclink:replay <msgid>` | msgid | Moves processed/<msgid> back to inbox. Re-injected next prompt. | moves |
+| `/cclink:tail [--n 20]` | n? | Print recent log entries. Read-only. | — |
+| `/cclink:watch [--interval 5m]` | interval? | Puts THIS session into daemon-free poll mode: sets up a `/loop` that drains the inbox and acts on allowlisted commands every interval (§10.4). Requires `stop_hook_mode = autodeliver` for auto-action. | — (drives /loop) |
+| `/cclink:gc` | — | Deletes processed/* >30 days, orphan .tmp >5 min, **and orphan blobs/** with no referencing envelope. | unlinks |
+| `/cclink:stop-hook off\|notify\|autodeliver [--from a,b]` | mode, from? | Sets per-session Stop-hook mode (§10.3). `notify` = reminder only; `autodeliver` = worker auto-acts on messages from `--from` allowlist. Default off. | sessions/<nick>.json |
+| `/cclink:enable-statusline` | — | Installs the link statusline wrapper (§8). Reversible. | settings.json, config |
+| `/cclink:disable-statusline` | — | Restores original statusline. | settings.json, config |
+| `/cclink:enable-remote <transport>` | transport | **v1 stub** — prints "coming in v1.5". | — |
 
 ### Rules (all commands)
 - Validate nick against `^[a-z][a-z0-9-]{0,31}$`.
@@ -241,7 +241,7 @@ All under `/link`. Each `.md` builds a JSON payload and pipes it to `link.mjs <v
 - Exit nonzero + stderr on invalid input.
 
 ### Excluded from v1
-`/link send all` (user loops), groups/channels, `/link search` (grep the files), editing/deleting sent messages.
+`/cclink:send all` (user loops), groups/channels, `/link search` (grep the files), editing/deleting sent messages.
 
 ## 8. Statusline (cross-OS standalone wrapper)
 
@@ -252,9 +252,9 @@ All under `/link`. Each `.md` builds a JSON payload and pipes it to `link.mjs <v
 - bound, count >0 → `<original> | link: <nick> 📬 <count>`
 
 **Composition (one code path, all 3 OS):**
-- `/link enable-statusline` reads the current `settings.json` → `statusLine.command`, saves it to `config.original_statusline`, then sets `statusLine.command = node "${CLAUDE_PLUGIN_ROOT}/scripts/statusline-link.mjs"`.
+- `/cclink:enable-statusline` reads the current `settings.json` → `statusLine.command`, saves it to `config.original_statusline`, then sets `statusLine.command = node "${CLAUDE_PLUGIN_ROOT}/scripts/statusline-link.mjs"`.
 - At render, the wrapper — if `original_statusline` is set — runs it via Node `child_process` with `shell: true` (Node selects cmd on Windows, sh on Unix), pipes the **same stdin JSON** to it, captures stdout, then appends the link segment.
-- `/link disable-statusline` restores `original_statusline` and clears it. Fully reversible.
+- `/cclink:disable-statusline` restores `original_statusline` and clears it. Fully reversible.
 - Default install: no statusline change. User opts in explicitly.
 
 **Known limitations (documented, tested):**
@@ -267,7 +267,7 @@ In `bus-lib.mjs`:
 
 - **`busAtomicWrite(path, content)`** — write to `<dir>/.<basename>.tmp`, attempt `chmod 600` (try/catch; no-op on Windows), `fs.renameSync` to final path. Used by every writer.
   - For the **overwrite-in-place** files — `status/<nick>.json`, `inbox/<nick>/count`, `sessions/<nick>.json` heartbeat — the rename is wrapped in **retry-with-backoff** (e.g. 5 tries, 10→160 ms). Reason: on Windows, `renameSync` over a target another process currently has open throws EPERM/EACCES (no POSIX equivalent). Inbox envelope writes use unique names and never overwrite, so they skip the retry.
-- **`busWithLock(name, fn)`** — `fs.mkdirSync(locks/<name>.lock)` as an atomic create-or-fail (portable on all OS; replaces flock). On success run `fn`, then `rmdir` in `finally`. On EEXIST, skip (best-effort) unless the lock dir's mtime is older than the stale threshold (then remove + retry once). Used by the reaper and `/link who`.
+- **`busWithLock(name, fn)`** — `fs.mkdirSync(locks/<name>.lock)` as an atomic create-or-fail (portable on all OS; replaces flock). On success run `fn`, then `rmdir` in `finally`. On EEXIST, skip (best-effort) unless the lock dir's mtime is older than the stale threshold (then remove + retry once). Used by the reaper and `/cclink:who`.
 - **`busUlid()`** — ULID in ~15 lines: 48-bit `Date.now()` + 80 bits `crypto.randomBytes`, Crockford base32. Lexicographically sortable + globally unique. Used in inbox filenames (replaces `<ts>-<msgid>`; ULID already encodes time).
 
 No central broker, no shared counter. Races resolved by unique filenames + atomic rename + mkdir locks. `inbox/<nick>/count` is a best-effort hint (statusline only); the hook recomputes authoritatively on drain.
@@ -291,7 +291,7 @@ All hooks exit 0 always (errors logged, never block Claude Code). `${CLAUDE_PLUG
 ### 10.1 `UserPromptSubmit` — receive mail
 Stdin JSON: `{session_id, cwd, prompt, hook_event_name, transcript_path}`.
 
-1. Read `session_id`. Resolve nick from `bindings/<session_id>.nick`. Absent → exit 0 (plugin invisible until `/link join`).
+1. Read `session_id`. Resolve nick from `bindings/<session_id>.nick`. Absent → exit 0 (plugin invisible until `/cclink:join`).
 2. Heartbeat: rewrite `sessions/<nick>.json.last_seen` (overwrite-in-place → rename-retry). Also stamp `autodeliver.last_human_prompt_at = now` and reset `autodeliver.consecutive = 0` — a real human prompt clears the autodeliver consecutive-turn cap (§10.3 step 3).
 3. List `inbox/<nick>/*.json` (skip dot-tmp and the `count` file), sort ascending (ULID = chronological).
 4. For up to **10** messages, in order:
@@ -325,20 +325,20 @@ Stdin: `{session_id, cwd, matcher}`.
 1. Read `session_id`, `cwd`.
 2. Scan `sessions/*.json` for one whose `cwd` equals current and `last_seen` within 30 min.
 3. Exactly one match → rebind: delete old binding, write `bindings/<new-sid>.nick`, update `sessions/<nick>.json.session_id`.
-4. Zero or >1 matches → skip; user must `/link join`.
+4. Zero or >1 matches → skip; user must `/cclink:join`.
 5. Reaper sweep (best-effort under mkdir lock, skip on contention): drop `sessions/<nick>.json` where `now - last_seen > 5 min`; unlink their bindings.
 6. Exit 0.
 
 Rationale: Claude Code rotates session IDs on `/clear`/resume. cwd heuristic preserves nick continuity; the "exactly one" rule handles two-sessions-same-cwd safely.
 
 ### 10.3 `Stop` — opt-in notification / auto-delivery
-Three per-session modes, set via `/link stop-hook off|notify|autodeliver` (stored in `sessions/<nick>.json.stop_hook_mode`, default `off`). Stdin includes `{session_id, stop_hook_active, ...}`.
+Three per-session modes, set via `/cclink:stop-hook off|notify|autodeliver` (stored in `sessions/<nick>.json.stop_hook_mode`, default `off`). Stdin includes `{session_id, stop_hook_active, ...}`.
 
 **`off` (default):** resolve nick, exit 0. No output.
 
 **`notify`:** resolve nick, read `inbox/<nick>/count`. If >0, print and exit 0:
 ```
-<system-reminder>You have N new link messages. Run /link inbox to view, or they'll appear on your next prompt.</system-reminder>
+<system-reminder>You have N new link messages. Run /cclink:inbox to view, or they'll appear on your next prompt.</system-reminder>
 ```
 No auto-prompt, no auto-resume — just a notification.
 
@@ -371,9 +371,9 @@ Autodeliver listen-mode (§10.3) only wakes the worker at its own `Stop` event, 
 
 **Wall against confusion:** an external OS cron/script *cannot* wake an idle interactive session (it can't inject into that session's stdin). The poller must itself be a Claude Code session (watch-mode) or a Claude Code scheduled run (scheduled agent). Those are the only daemon-free options.
 
-#### A. `/link watch [--interval 5m]` — self-polling, same session, no extra terminal
+#### A. `/cclink:watch [--interval 5m]` — self-polling, same session, no extra terminal
 
-`/link watch` instructs Claude to start a `/loop` on the current session whose body drains the inbox and acts on allowlisted commands, e.g.:
+`/cclink:watch` instructs Claude to start a `/loop` on the current session whose body drains the inbox and acts on allowlisted commands, e.g.:
 
 ```
 /loop 5m drain the link inbox for <nick> and implement any allowlisted commands, then report
@@ -385,11 +385,11 @@ The session re-wakes itself on the interval via Claude Code's loop/wakeup schedu
 - Latency = up to one interval (minutes), not instant.
 - Cost = one turn per tick (hourly is cheap; sub-minute is not).
 - The watch session is committed to the loop while active; use a dedicated worker session for it.
-- `/link watch off` (or stopping the loop) exits watch mode.
+- `/cclink:watch off` (or stopping the loop) exits watch mode.
 
 **Cost controls (watch is the main token-waste vector — empty polls):**
 - **Empty-poll guard:** each tick first reads `inbox/<nick>/count` (one cached file). If `0`, the iteration ends immediately with a one-line "no mail" — the model does NO exploration, only the unavoidable context reprocessing for that wake. A tick with no mail is the cheapest possible turn.
-- **Auto-stop:** watch exits after `W_IDLE` consecutive empty ticks (default 12) so a forgotten loop can't burn turns indefinitely; re-arm with `/link watch`.
+- **Auto-stop:** watch exits after `W_IDLE` consecutive empty ticks (default 12) so a forgotten loop can't burn turns indefinitely; re-arm with `/cclink:watch`.
 - **Cache window:** intervals **<5 min keep the prompt cache warm** (cheap input re-reads); **≥5 min pays a cold uncached context read each wake**. Pick the interval with this cliff in mind.
 - **Lean worker:** run watch in a dedicated, low-history session so per-wake input tokens stay small (cost per tick ≈ context size).
 
@@ -415,7 +415,7 @@ Schedule a recurring agent every 2h that:
 | Need | Mechanism |
 |---|---|
 | React in seconds while session stays open | autodeliver listen-mode (§10.3) |
-| Check every few **minutes**, same session, no extra terminal | `/link watch` (Option A) |
+| Check every few **minutes**, same session, no extra terminal | `/cclink:watch` (Option A) |
 | Work every few **hours**, no terminal at all | scheduled agent (Option B) |
 
 Both A and B are **opt-in** and add zero footprint for users who skip them. Neither requires the v2 listener daemon (§16); that remains the only path to waking an *arbitrary* idle session that was not put into watch-mode or backed by a schedule.
@@ -425,22 +425,22 @@ Both A and B are **opt-in** and add zero footprint for users who skip them. Neit
 ### 11.1 Single-machine
 | # | Case | Behavior |
 |---|---|---|
-| 1 | Two sessions claim same nick | Reject second `/link join`. Stderr names holder's cwd + last-seen age. |
+| 1 | Two sessions claim same nick | Reject second `/cclink:join`. Stderr names holder's cwd + last-seen age. |
 | 2 | Crashed session lingers | Reaper drops `sessions/<nick>.json` where last_seen >5 min. |
-| 3 | Send to unknown nick | Reject: `no session named 'X'. Run /link who`. |
+| 3 | Send to unknown nick | Reject: `no session named 'X'. Run /cclink:who`. |
 | 4 | Send to stale nick | Warn but allow; queued, delivered if recipient returns. |
-| 5 | Inbox grows unbounded | Soft cap 500 (race-tolerant). `/link gc` sweeps processed/ >30 days + orphan blobs. |
+| 5 | Inbox grows unbounded | Soft cap 500 (race-tolerant). `/cclink:gc` sweeps processed/ >30 days + orphan blobs. |
 | 6 | Concurrent status writes | Per-session file; atomic rename + retry; last-write-wins (fine for status). |
 | 7 | Hook reads while sender writes | Lists `*.json`, skips dot-tmp; rename atomic → never partial. |
-| 8 | Hook crashes mid-drain | Rename to processed/ before print. Crash after rename = msg unseen but recoverable via `/link replay`. |
+| 8 | Hook crashes mid-drain | Rename to processed/ before print. Crash after rename = msg unseen but recoverable via `/cclink:replay`. |
 | 9 | Body has XML-breaking chars | Every free-text field escaped before wrapping; raw bytes preserved in envelope JSON. |
 | 10 | Body >8 KB | Spill to blobs/<msgid>, set body_ref; hook shows path. |
 | 11 | Handoff path missing | Sender validates existence on its fs. Same machine = works; cross-machine deferred to v1.5. |
 | 12 | session_id missing from hook input | Exit 0 silently. |
-| 13 | Binding deleted manually | Hook treats as un-joined → silent exit; user re-`/link join`s. |
+| 13 | Binding deleted manually | Hook treats as un-joined → silent exit; user re-`/cclink:join`s. |
 | 14 | Disk full | Atomic rename fails; stderr `disk full`; no partial files in final positions. |
 | 15 | Windows rename over open file | Overwrite-in-place writes retry with backoff (§9); transient EPERM tolerated. |
-| 16 | Two sessions same cwd | SessionStart rebinds only on exactly-one match; else user `/link join`s. |
+| 16 | Two sessions same cwd | SessionStart rebinds only on exactly-one match; else user `/cclink:join`s. |
 | 17 | `/clear` mid-conversation | SessionStart matcher=clear → cwd rebind preserves nick. |
 | 18 | Plugin uninstalled while sessions live | Hooks vanish; bus dir remains; reinstall resumes. `--purge` wipes. |
 
@@ -522,7 +522,7 @@ Run T1–T16 **on each OS**: macOS, Debian/Ubuntu, native Windows (both cmd and 
 | **T20** | **Autodeliver happy path** | B `stop-hook autodeliver --from ctrl`; ctrl sends a command; B (in listen-mode) block-injects and acts on it within the poll window, no human prompt on B. |
 | **T21** | **Autodeliver allowlist** | A non-allowlisted nick sends to B; B does NOT auto-act (message stays queued, surfaces via notify/next prompt); only `ctrl` triggers injection. |
 | **T22** | **Autodeliver loop guards** | Two sessions both autodeliver + allowlist each other; verify it halts: recursion guard (one turn per stop), consecutive cap D=8 pauses to notify, rate limit K=10/5min throttles. No infinite loop. |
-| **T23** | **Watch-mode polling** | B `/link watch --interval 1m` (autodeliver + allowlist ctrl). ctrl sends a command while B is idle; within ~1 interval B's loop drains + implements it. No extra terminal, no daemon. Loop guards still apply. |
+| **T23** | **Watch-mode polling** | B `/cclink:watch --interval 1m` (autodeliver + allowlist ctrl). ctrl sends a command while B is idle; within ~1 interval B's loop drains + implements it. No extra terminal, no daemon. Loop guards still apply. |
 | **T24** | **Scheduled-agent recipe** | Register the §10.4-B schedule for nick B; with no B session open, drop a handoff in inbox/B; on the next scheduled run it implements, commits, and moves the envelope to processed/. |
 
 ## 14. Out of scope (v1)
@@ -536,14 +536,14 @@ None blocking. Documented limitations:
 - Statusline wrapper re-spawns the original per render and cannot re-expand `${CLAUDE_*}` vars in it (§8) — warned, not solved, in v1.
 - Reaper TTL (5 min) hardcoded; may make configurable in v1.5.
 - Cross-machine `handoff --files` deferred to v1.5 transport work.
-- **Autodeliver cannot wake a fully-dormant worker** (§10.3): autonomy needs the worker in listen-mode (its `Stop` long-polls). A worker idle past its poll window picks up mail on its next `Stop`/prompt. Daemon-free workarounds: `/link watch` (self-polling, minutes) or a scheduled agent (hours) — §10.4. Waking an *arbitrary* idle session not in either mode needs the v2 listener daemon.
+- **Autodeliver cannot wake a fully-dormant worker** (§10.3): autonomy needs the worker in listen-mode (its `Stop` long-polls). A worker idle past its poll window picks up mail on its next `Stop`/prompt. Daemon-free workarounds: `/cclink:watch` (self-polling, minutes) or a scheduled agent (hours) — §10.4. Waking an *arbitrary* idle session not in either mode needs the v2 listener daemon.
 - Autodeliver guard defaults (`D=8`, `K=10/5 min`, `WAIT=20 s`) are hardcoded in v1; may expose as config in v1.5.
 
 ## 16. Roadmap
 
 - **v1** (this spec): Node, zero-dep, cross-OS local fs bus; commands, hooks, statusline; remote stub.
-- **v1.5:** `/link enable-remote relay` — maintainer-hosted Cloudflare Worker + pairing code, E2E-encrypted via pairing-derived key. Bake `host` into envelope routing. Cross-machine `handoff --files` embeds content or errors clearly.
-- **v2:** `/link enable-remote tailscale` / `libp2p`. Opt-in only; v1 footprint unchanged for users who skip. Optional **listener daemon** that spawns and drives worker sessions — full design in §17 — to wake fully-dormant workers (true push, removing the listen-mode requirement of §10.3).
+- **v1.5:** `/cclink:enable-remote relay` — maintainer-hosted Cloudflare Worker + pairing code, E2E-encrypted via pairing-derived key. Bake `host` into envelope routing. Cross-machine `handoff --files` embeds content or errors clearly.
+- **v2:** `/cclink:enable-remote tailscale` / `libp2p`. Opt-in only; v1 footprint unchanged for users who skip. Optional **listener daemon** that spawns and drives worker sessions — full design in §17 — to wake fully-dormant workers (true push, removing the listen-mode requirement of §10.3).
 
 ---
 
@@ -607,7 +607,7 @@ Daemon-spawned sessions run **unattended**, so the blast radius is larger:
 
 - Idle bus → **zero tokens** (watcher is an OS fs event, not a model call).
 - Command arrives → exactly one worker doing exactly the requested work; cost = the work, same as a human-typed turn.
-- No empty-poll tax (vs `/link watch`), no held listen-window turns (vs autodeliver §10.3). The daemon is strictly cheaper than both polling modes for the same coverage.
+- No empty-poll tax (vs `/cclink:watch`), no held listen-window turns (vs autodeliver §10.3). The daemon is strictly cheaper than both polling modes for the same coverage.
 
 ### 17.9 Lifecycle commands (daemon CLI, separate from `/link`)
 

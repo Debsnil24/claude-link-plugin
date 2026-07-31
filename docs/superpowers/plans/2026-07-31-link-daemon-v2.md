@@ -4,7 +4,7 @@
 
 **Goal:** Build a long-running Node daemon that keeps a fleet of tmux-hosted Claude Code worker sessions alive and delivers bus mail into them as typed prompts.
 
-**Architecture:** Seven small ESM modules under `scripts/daemon/`, plus a `link-daemon.mjs` CLI. `tmux.mjs` is the *only* module that shells out — every other module takes a `run` function parameter defaulting to the real one, so all tests stub a single seam and never spawn a process. Delivery types a **pointer** (`/link read <msgid>`), never the envelope body.
+**Architecture:** Seven small ESM modules under `scripts/daemon/`, plus a `link-daemon.mjs` CLI. `tmux.mjs` is the *only* module that shells out — every other module takes a `run` function parameter defaulting to the real one, so all tests stub a single seam and never spawn a process. Delivery types a **pointer** (`/cclink:read <msgid>`), never the envelope body.
 
 **Tech Stack:** Node ≥18 stdlib only (`node:fs`, `node:path`, `node:child_process`, `node:test`). tmux 3.x at runtime. No npm packages.
 
@@ -18,7 +18,7 @@
 - **Tests set `process.env.LINK_BUS_ROOT`** to a fresh `mkdtempSync` dir and remove it in `afterEach`. Never touch the real `~/.claude/link/`.
 - **No test may invoke real tmux or spawn a real session.** Pass a stub `run`.
 - **Platform:** daemon is macOS/Linux. v1 plugin stays cross-OS and must not regress.
-- **Injection payload is always the pointer form** `/link read <msgid>` — never `formatMail()` output.
+- **Injection payload is always the pointer form** `/cclink:read <msgid>` — never `formatMail()` output.
 - **`bypassPermissions` is rejected**, not merely defaulted off.
 - Conventional commits: `feat:`, `test:`, `fix:`, `docs:`. No co-author or AI-generated footers.
 - Branch: `feat/link-daemon`.
@@ -82,9 +82,9 @@ test('sendKeys passes -l only when literal is set', () => {
   const calls = [];
   const run = (args) => { calls.push(args); return ''; };
   sendKeys('%0', 'C-u', {}, run);
-  sendKeys('%0', '/link read 01ABC', { literal: true }, run);
+  sendKeys('%0', '/cclink:read 01ABC', { literal: true }, run);
   assert.deepEqual(calls[0], ['send-keys', '-t', '%0', 'C-u']);
-  assert.deepEqual(calls[1], ['send-keys', '-t', '%0', '-l', '/link read 01ABC']);
+  assert.deepEqual(calls[1], ['send-keys', '-t', '%0', '-l', '/cclink:read 01ABC']);
 });
 
 test('tmuxAvailable is false when the binary is missing', () => {
@@ -169,11 +169,11 @@ git commit -m "feat: tmux seam — single shell-out module with injectable run"
 
 ---
 
-### Task 2: `/link join --injectable` writes the tmux handle
+### Task 2: `/cclink:join --injectable` writes the tmux handle
 
 **Files:**
 - Modify: `scripts/link.mjs:7-19` (the `join` handler)
-- Modify: `commands/link/join.md`
+- Modify: `commands/join.md`
 - Test: `test/daemon/join-injectable.test.mjs`
 
 **Interfaces:**
@@ -269,7 +269,7 @@ Expected: PASS — new suite green, all 46 pre-existing tests still green
 
 - [ ] **Step 5: Update the command doc**
 
-In `commands/link/join.md`, add to the JSON payload the command builds:
+In `commands/join.md`, add to the JSON payload the command builds:
 
 ```
 Also pass, when the session is running inside tmux and the user asked for --injectable:
@@ -284,8 +284,8 @@ Omit all four when not inside tmux or when --injectable was not requested.
 - [ ] **Step 6: Commit**
 
 ```bash
-git add scripts/link.mjs commands/link/join.md test/daemon/join-injectable.test.mjs
-git commit -m "feat: /link join --injectable records tmux pane handle"
+git add scripts/link.mjs commands/join.md test/daemon/join-injectable.test.mjs
+git commit -m "feat: /cclink:join --injectable records tmux pane handle"
 ```
 
 ---
@@ -556,7 +556,7 @@ test('D3: emits C-u, the literal pointer line, then Enter, in order', async () =
   assert.equal(r.ok, true);
   assert.deepEqual(calls, [
     ['send-keys', '-t', '%3', 'C-u'],
-    ['send-keys', '-t', '%3', '-l', '/link read 01ABC'],
+    ['send-keys', '-t', '%3', '-l', '/cclink:read 01ABC'],
     ['send-keys', '-t', '%3', 'Enter'],
   ]);
 });
@@ -637,7 +637,7 @@ export function injectPointer(session, envelope, deps = {}) {
 
   const pane = session.tmux.pane_id;
   sendKeys(pane, 'C-u', {}, run);                                     // reset dirty input (Ctrl+Y recovers)
-  sendKeys(pane, `/link read ${envelope.id}`, { literal: true }, run); // pointer, not payload
+  sendKeys(pane, `/cclink:read ${envelope.id}`, { literal: true }, run); // pointer, not payload
   sendKeys(pane, 'Enter', {}, run);
 
   try { bus.appendLog({ actor: 'daemon', action: 'inject', target: session.nick, msgid: envelope.id }); } catch {}
@@ -993,7 +993,7 @@ test('D5: two envelopes arriving together deliver in ULID order', async () => {
   const run = (args) => { if (args[3] === '-l') typed.push(args[4]); return ''; };
   const results = deliverPending(SESSION, { run, panes: LIVE });
   assert.deepEqual(results.map(r => r.msgid), ['01AAA', '01BBB']);
-  assert.deepEqual(typed, ['/link read 01AAA', '/link read 01BBB']);
+  assert.deepEqual(typed, ['/cclink:read 01AAA', '/cclink:read 01BBB']);
 });
 
 test('D6: a malformed envelope is skipped and the good one still delivers', async () => {
@@ -1003,7 +1003,7 @@ test('D6: a malformed envelope is skipped and the good one still delivers', asyn
   const typed = [];
   const run = (args) => { if (args[3] === '-l') typed.push(args[4]); return ''; };
   const results = deliverPending(SESSION, { run, panes: LIVE });
-  assert.deepEqual(typed, ['/link read 01BBB']);
+  assert.deepEqual(typed, ['/cclink:read 01BBB']);
   assert.deepEqual(results.map(r => r.msgid), ['01BBB']);
 });
 

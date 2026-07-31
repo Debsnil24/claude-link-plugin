@@ -17,7 +17,7 @@ export function pendingEnvelopes(nick) {
 }
 
 // send-keys returns the instant the keystrokes land, but the session needs seconds to
-// run /link read and move the envelope to processed/. Without this guard, any tick in
+// run /cclink:read and move the envelope to processed/. Without this guard, any tick in
 // that window re-injects the same msgid.
 const IN_FLIGHT_TTL_MS = 90_000;
 const inFlight = new Map();   // "nick:msgid" -> timestamp

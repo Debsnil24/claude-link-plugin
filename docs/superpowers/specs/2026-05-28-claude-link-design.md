@@ -128,13 +128,13 @@ Each dispatches on `$LINK_TRANSPORT` (default `fs`). In v1 only `fs` implemented
 case "$LINK_TRANSPORT" in
   fs) bus_fs_send "$@" ;;
   relay|tailscale|libp2p)
-    echo "transport '$LINK_TRANSPORT' arrives in v1.5. run /link enable-remote to install." >&2
+    echo "transport '$LINK_TRANSPORT' arrives in v1.5. run /cclink:enable-remote to install." >&2
     exit 2
     ;;
 esac
 ```
 
-`/link enable-remote <transport>` is a stub in v1: prints "coming in v1.5" and exits. Locked into the architecture but not implemented, so users see a real surface they can later opt into.
+`/cclink:enable-remote <transport>` is a stub in v1: prints "coming in v1.5" and exits. Locked into the architecture but not implemented, so users see a real surface they can later opt into.
 
 ### 3.6 Config
 
@@ -219,26 +219,26 @@ One JSON object per line. Schema:
 
 ## 5. Slash commands
 
-All under `/link` namespace. Markdown files in `commands/link/`. Each command tells Claude to invoke `scripts/bus-lib.sh` with args; bash mutates the bus dir.
+All under `/link` namespace. Markdown files in `commands/`. Each command tells Claude to invoke `scripts/bus-lib.sh` with args; bash mutates the bus dir.
 
 | Command | Args | Behavior | Writes |
 |---|---|---|---|
-| `/link join <nick>` | `nick` | Registers session. Reaps stale. Errors if nick taken by live session. | `sessions/`, `bindings/`, `log/` |
-| `/link leave` | — | Deregisters. Removes own `sessions/`, `bindings/`, `status/`. Inbox preserved. | unlinks |
-| `/link send <to> "<msg>"` | `to`, `msg` | Drops message envelope into `inbox/<to>/`. Spills body to `blobs/` if >8 KB. | `inbox/<to>/`, `log/` |
-| `/link handoff <to> "<goal>" [--files a,b] [--constraints "..."]` | `to`, `goal`, files?, constraints? | Structured task envelope. Validates file paths exist on sender's fs. | `inbox/<to>/`, `log/` |
-| `/link reply <msgid> "<msg>"` | `msgid`, `msg` | Looks up `from` from `inbox/<self>/processed/<msgid>.json`; sends back. | `inbox/<from>/`, `log/` |
-| `/link status "<text>"` | text | Atomic overwrite of own `status/<nick>.json`. | `status/`, `log/` |
-| `/link who` | — | Lists live sessions with cwd, last_seen age, status. Reaps stale during scan. | reaps stale |
-| `/link inbox [--all]` | flag? | Lists pending mail. `--all` adds last 50 processed. Read-only. | — |
-| `/link read <msgid>` | msgid | Prints full envelope. Resolves `body_ref` blob. Moves to `processed/` if pending. | moves |
-| `/link replay <msgid>` | msgid | Moves `processed/<msgid>` back to inbox. Re-injected next prompt. | moves |
-| `/link tail [--n 20]` | n? | Print recent log entries. Read-only. | — |
-| `/link gc` | — | Deletes `processed/*` older than 30 days, orphan `.tmp` older than 5 min. | unlinks |
-| `/link stop-hook on\|off` | `on` or `off` | Toggles opt-in Stop-hook notifications for this session (see 6.3). Default `off`. | `sessions/<nick>.json` |
-| `/link enable-statusline` | — | Idempotently appends plugin's statusline segment to user's existing statusline script. | edits user's script |
-| `/link disable-statusline` | — | Reverts the above. | edits user's script |
-| `/link enable-remote <transport>` | transport | **v1: stub** — prints "coming in v1.5". | — |
+| `/cclink:join <nick>` | `nick` | Registers session. Reaps stale. Errors if nick taken by live session. | `sessions/`, `bindings/`, `log/` |
+| `/cclink:leave` | — | Deregisters. Removes own `sessions/`, `bindings/`, `status/`. Inbox preserved. | unlinks |
+| `/cclink:send <to> "<msg>"` | `to`, `msg` | Drops message envelope into `inbox/<to>/`. Spills body to `blobs/` if >8 KB. | `inbox/<to>/`, `log/` |
+| `/cclink:handoff <to> "<goal>" [--files a,b] [--constraints "..."]` | `to`, `goal`, files?, constraints? | Structured task envelope. Validates file paths exist on sender's fs. | `inbox/<to>/`, `log/` |
+| `/cclink:reply <msgid> "<msg>"` | `msgid`, `msg` | Looks up `from` from `inbox/<self>/processed/<msgid>.json`; sends back. | `inbox/<from>/`, `log/` |
+| `/cclink:status "<text>"` | text | Atomic overwrite of own `status/<nick>.json`. | `status/`, `log/` |
+| `/cclink:who` | — | Lists live sessions with cwd, last_seen age, status. Reaps stale during scan. | reaps stale |
+| `/cclink:inbox [--all]` | flag? | Lists pending mail. `--all` adds last 50 processed. Read-only. | — |
+| `/cclink:read <msgid>` | msgid | Prints full envelope. Resolves `body_ref` blob. Moves to `processed/` if pending. | moves |
+| `/cclink:replay <msgid>` | msgid | Moves `processed/<msgid>` back to inbox. Re-injected next prompt. | moves |
+| `/cclink:tail [--n 20]` | n? | Print recent log entries. Read-only. | — |
+| `/cclink:gc` | — | Deletes `processed/*` older than 30 days, orphan `.tmp` older than 5 min. | unlinks |
+| `/cclink:stop-hook on\|off` | `on` or `off` | Toggles opt-in Stop-hook notifications for this session (see 6.3). Default `off`. | `sessions/<nick>.json` |
+| `/cclink:enable-statusline` | — | Idempotently appends plugin's statusline segment to user's existing statusline script. | edits user's script |
+| `/cclink:disable-statusline` | — | Reverts the above. | edits user's script |
+| `/cclink:enable-remote <transport>` | transport | **v1: stub** — prints "coming in v1.5". | — |
 
 ### Command behavior rules (apply to all)
 
@@ -251,7 +251,7 @@ All under `/link` namespace. Markdown files in `commands/link/`. Each command te
 
 ### Explicitly excluded from v1
 
-- `/link send all` — wrap by user (`send beta ...; send gamma ...`).
+- `/cclink:send all` — wrap by user (`send beta ...; send gamma ...`).
 - Groups / channels.
 - `/link search` — use `grep` on `log/` or `inbox/` directly.
 - Editing / deleting messages after send — append-only audit.
@@ -278,7 +278,7 @@ Stdin JSON: `{session_id, cwd, prompt, hook_event_name, transcript_path}`.
 
 Flow:
 1. Read `session_id`.
-2. Resolve nick: `nick=$(cat ~/.claude/link/bindings/<session_id>.nick 2>/dev/null)`. If absent → exit 0. Plugin invisible until user `/link join`s.
+2. Resolve nick: `nick=$(cat ~/.claude/link/bindings/<session_id>.nick 2>/dev/null)`. If absent → exit 0. Plugin invisible until user `/cclink:join`s.
 3. Update heartbeat: rewrite `sessions/<nick>.json.last_seen`.
 4. Drain inbox: `ls inbox/<nick>/*.json` (skips dot-tmp), sorted by timestamp.
 5. For up to 10 messages, in order:
@@ -320,20 +320,20 @@ Flow:
 1. Read `session_id`, `cwd`.
 2. Look for binding candidate: scan `sessions/*.json`, find any whose `cwd` equals current and `last_seen` within 30 min.
 3. If exactly one match: rebind. Delete old binding file. Write `bindings/<new-sid>.nick`. Update `sessions/<nick>.json.session_id`.
-4. If zero or >1 matches: skip rebind. User must `/link join` explicitly.
+4. If zero or >1 matches: skip rebind. User must `/cclink:join` explicitly.
 5. Reaper sweep (best-effort, under `locks/_reaper.lock` with 1 s timeout): drop `sessions/<nick>.json` where `now - last_seen > 5 min`; unlink their bindings.
 6. Exit 0.
 
-Why: Claude Code rotates session IDs on `/clear` and across resumes. Without rebinding, user has to `/link join` again every time. cwd-based heuristic preserves nick continuity. Two-sessions-same-cwd edge handled by "exactly one match" rule.
+Why: Claude Code rotates session IDs on `/clear` and across resumes. Without rebinding, user has to `/cclink:join` again every time. cwd-based heuristic preserves nick continuity. Two-sessions-same-cwd edge handled by "exactly one match" rule.
 
 ### 6.3 `Stop` — opt-in notification
 
-Default: disabled. Enabled per-session by user via `/link stop-hook on` (sets `sessions/<nick>.json.stop_hook_enabled = true`).
+Default: disabled. Enabled per-session by user via `/cclink:stop-hook on` (sets `sessions/<nick>.json.stop_hook_enabled = true`).
 
 When enabled, fires when Claude finishes a turn. Reads stdin → resolves nick. If `stop_hook_enabled` is false → exit 0. Else count pending inbox. If >0, prints to stdout:
 
 ```
-<system-reminder>You have N new link messages. Run /link inbox to view, or they'll appear on your next prompt.</system-reminder>
+<system-reminder>You have N new link messages. Run /cclink:inbox to view, or they'll appear on your next prompt.</system-reminder>
 ```
 
 No auto-prompt. No auto-resume. Just a notification. User decides when to read.
@@ -349,15 +349,15 @@ Avoids ping-pong loops between two chatty sessions.
 
 Plugin does **not** auto-modify user's existing `statusline-command.sh`. Two opt-in paths:
 
-- **Recommended:** `/link enable-statusline` idempotently appends one line to user's existing statusline script:
+- **Recommended:** `/cclink:enable-statusline` idempotently appends one line to user's existing statusline script:
   ```sh
   printf "%s" "$(LINK_INPUT="$input" bash ${CLAUDE_PLUGIN_ROOT}/scripts/statusline-link.sh)"
   ```
-  `/link disable-statusline` removes the line.
+  `/cclink:disable-statusline` removes the line.
 
-- **Standalone:** `/link enable-statusline --standalone` sets `settings.json.statusLine.command` to a chained wrapper that calls user's original first, then appends plugin segment. Reversible.
+- **Standalone:** `/cclink:enable-statusline --standalone` sets `settings.json.statusLine.command` to a chained wrapper that calls user's original first, then appends plugin segment. Reversible.
 
-Default install: no statusline change. User runs `/link enable-statusline` explicitly. Keeps install side-effect-free.
+Default install: no statusline change. User runs `/cclink:enable-statusline` explicitly. Keeps install side-effect-free.
 
 ## 8. Concurrency primitives
 
@@ -375,22 +375,22 @@ No central broker. No shared counter. All races resolved by per-file atomic rena
 
 | # | Case | Behavior |
 |---|---|---|
-| 1 | Two sessions claim same nick | Reject second `/link join`. Stderr: `nick 'X' is taken by <cwd> (last seen Ns ago)`. |
+| 1 | Two sessions claim same nick | Reject second `/cclink:join`. Stderr: `nick 'X' is taken by <cwd> (last seen Ns ago)`. |
 | 2 | Crashed session lingers | Reaper drops `sessions/<nick>.json` where `last_seen > 5 min`. |
-| 3 | Send to unknown nick | Reject with `no session named 'X'. Run /link who`. |
+| 3 | Send to unknown nick | Reject with `no session named 'X'. Run /cclink:who`. |
 | 4 | Send to stale nick | Warn but allow. Message queued in inbox; delivered if/when recipient returns. |
-| 5 | Inbox grows unbounded | Soft cap 500 (race-tolerant). `/link gc` sweeps `processed/` >30 days. |
+| 5 | Inbox grows unbounded | Soft cap 500 (race-tolerant). `/cclink:gc` sweeps `processed/` >30 days. |
 | 6 | Concurrent status writes | Per-session file. Atomic rename. Last-write-wins (acceptable for status). |
 | 7 | Hook reads while sender writes | Hook lists `*.json`, skips dot-tmp. Rename is atomic — never sees partial. |
-| 8 | Hook crashes mid-drain | Rename to `processed/` happens BEFORE print. Crash after rename = msg in `processed/` but unseen. Recover via `/link replay <msgid>`. |
+| 8 | Hook crashes mid-drain | Rename to `processed/` happens BEFORE print. Crash after rename = msg in `processed/` but unseen. Recover via `/cclink:replay <msgid>`. |
 | 9 | Body contains XML-breaking chars | Hook escapes `<`, `>`, `&` in body before wrapping. Raw bytes preserved in envelope JSON. |
 | 10 | Body >8 KB | Sender spills to `blobs/<msgid>`, sets `body_ref`. Hook shows path, not contents. |
 | 11 | Handoff path doesn't exist | Sender validates files exist on its fs. Receiver sees as-is. Same machine = works. Different machine (v1.5 remote) = caveat documented. |
 | 12 | `session_id` missing from hook input | Exit 0 silently. |
-| 13 | Binding file deleted manually | Hook treats as un-joined → silent exit. User re-runs `/link join`. |
+| 13 | Binding file deleted manually | Hook treats as un-joined → silent exit. User re-runs `/cclink:join`. |
 | 14 | Disk full | Atomic rename fails. Stderr `disk full`. Bus integrity preserved (no partial files in final positions). |
 | 15 | Linux / WSL | All bash+jq. Should work. v1 tested on macOS only; Linux/WSL "should work, file issues." |
-| 16 | Two sessions in same cwd | SessionStart rebinds only if exactly one cwd-match. Two = skip; user must explicitly `/link join`. |
+| 16 | Two sessions in same cwd | SessionStart rebinds only if exactly one cwd-match. Two = skip; user must explicitly `/cclink:join`. |
 | 17 | `/clear` mid-conversation | SessionStart matcher=`clear` → rebinding via cwd preserves nick. |
 | 18 | Plugin uninstalled while sessions live | Hooks vanish. Bus dir remains. Reinstall picks up state. `/plugin uninstall claude-link --purge` to wipe. |
 
@@ -401,7 +401,7 @@ No central broker. No shared counter. All races resolved by per-file atomic rena
 | M1 | N senders → 1 recipient simultaneously | Filename includes `<ts>-<msgid>-<from>` (ULID + sender) → unique. All land. No lock. |
 | M2 | N senders exceed inbox cap | Soft cap, race-tolerant. Drift up to ~510. Documented. |
 | M3 | Multiple recipients reply to same original | Both replies in original sender's inbox, distinguishable by `from`. `reply_to` ties to thread. |
-| M4 | One sender broadcasts to many | No `/link send all` in v1. User loops or sequences sends. |
+| M4 | One sender broadcasts to many | No `/cclink:send all` in v1. User loops or sequences sends. |
 | M5 | Heartbeat / status storm | Per-session file. No contention. |
 | M6 | Self-send | Allowed. Lands in own inbox, injected next prompt. |
 | M7 | Many sessions join concurrently | Each writes own `sessions/<own-nick>.json`. Reaper uses `_reaper.lock` (best-effort, skip on contention). |
@@ -415,22 +415,22 @@ Two real Claude Code sessions on same Mac, different cwds.
 
 | # | Test | Verification |
 |---|---|---|
-| T1 | Happy path send | A: `/link join alpha`; B: `/link join beta`; A: `/link send beta "ping"`; B types prompt → sees mail block. |
-| T2 | Handoff with files | A: `/link handoff beta "review this" --files /tmp/sample.txt`; B sees structured task + can Read file. |
-| T3 | Reply | B `/link reply <msgid> "pong"`; A's next prompt shows reply with `reply_to`. |
-| T4 | Status broadcast | A: `/link status "deep in refactor"`; B: `/link who` shows status. |
-| T5 | Collision | C: `/link join alpha` → rejected. |
-| T6 | Stale reap | A joins, force-quit terminal A, wait 6 min, B runs `/link who` → alpha gone. |
+| T1 | Happy path send | A: `/cclink:join alpha`; B: `/cclink:join beta`; A: `/cclink:send beta "ping"`; B types prompt → sees mail block. |
+| T2 | Handoff with files | A: `/cclink:handoff beta "review this" --files /tmp/sample.txt`; B sees structured task + can Read file. |
+| T3 | Reply | B `/cclink:reply <msgid> "pong"`; A's next prompt shows reply with `reply_to`. |
+| T4 | Status broadcast | A: `/cclink:status "deep in refactor"`; B: `/cclink:who` shows status. |
+| T5 | Collision | C: `/cclink:join alpha` → rejected. |
+| T6 | Stale reap | A joins, force-quit terminal A, wait 6 min, B runs `/cclink:who` → alpha gone. |
 | T7 | Large body | Send 26 KB body → verify spill to `blobs/`, envelope shows `body_ref`. |
 | T8 | `/clear` preserves nick | A joined as alpha → `/clear` → next prompt: still alpha, mail still delivered. |
 | T9 | Crash recovery | A sends to B, force-quit B before drain; restart B same cwd → SessionStart rebinds → next prompt delivers. |
-| T10 | Opt-in invisibility | Fresh install, no `/link join` ever → hooks exit silent, bus dir empty, statusline unchanged. |
+| T10 | Opt-in invisibility | Fresh install, no `/cclink:join` ever → hooks exit silent, bus dir empty, statusline unchanged. |
 | T11 | Concurrency stress | Bash loop: 50 concurrent sends A↔B → all 50 unique JSON files, no orphan `.tmp`. |
 | T12 | Log integrity | `cat log/*.jsonl \| jq -c .` parses every line. |
 | T13 | Many-to-one stress | 5 background shells × 20 sends each → 100 unique files in inbox/beta. |
-| T14 | Concurrent join | `/link join s1 & /link join s2 & /link join s3 &` → all three sessions registered with distinct session_ids. |
+| T14 | Concurrent join | `/cclink:join s1 & /cclink:join s2 & /cclink:join s3 &` → all three sessions registered with distinct session_ids. |
 | T15 | Reply fan-in | A sends to B and C; both reply → A's inbox has two `reply_to:<msgid>` entries distinguishable by `from`. |
-| T16 | Self-send | `/link send alpha "remind me"` from alpha → injected on alpha's next prompt. |
+| T16 | Self-send | `/cclink:send alpha "remind me"` from alpha → injected on alpha's next prompt. |
 
 ## 11. Performance budget
 
@@ -445,14 +445,14 @@ All bash + jq. No daemons in v1.
 
 ## 12. Out of scope (v1)
 
-- Remote / cross-machine transports — `/link enable-remote` is a stub.
+- Remote / cross-machine transports — `/cclink:enable-remote` is a stub.
 - Authentication, encryption, multi-user.
 - Search across inbox / history.
 - GUI / dashboard.
 - Receipts / read confirmations.
-- Message TTL (manual `/link gc`).
+- Message TTL (manual `/cclink:gc`).
 - Autonomous Claude-initiated sends.
-- `/link send all` broadcast.
+- `/cclink:send all` broadcast.
 - Groups / channels.
 
 ## 13. Open questions
@@ -467,5 +467,5 @@ None blocking. Documented limitations:
 ## 14. Roadmap
 
 - **v1** (this spec): Local fs bus, slash commands, hooks, statusline, opt-in remote stub.
-- **v1.5**: Implement `/link enable-remote relay` — maintainer-hosted Cloudflare Worker + pairing code. End-to-end encrypted via pairing-code-derived key. Bake `host` field into envelope routing. Cross-machine `handoff --files` either embeds content or errors with a clear message.
-- **v2**: `/link enable-remote tailscale`, `/link enable-remote libp2p`. Each ships as opt-in only; v1 footprint unchanged for users who skip.
+- **v1.5**: Implement `/cclink:enable-remote relay` — maintainer-hosted Cloudflare Worker + pairing code. End-to-end encrypted via pairing-code-derived key. Bake `host` field into envelope routing. Cross-machine `handoff --files` either embeds content or errors with a clear message.
+- **v2**: `/cclink:enable-remote tailscale`, `/cclink:enable-remote libp2p`. Each ships as opt-in only; v1 footprint unchanged for users who skip.

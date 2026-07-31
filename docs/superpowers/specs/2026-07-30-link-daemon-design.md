@@ -82,7 +82,7 @@ Adds one optional object to the v1 §6.1 schema. Absent = not injectable.
   "injectable": true }
 ```
 
-`injectable` is set only by `/link join <nick> --injectable`. Without it the daemon has no handle and must not construct one.
+`injectable` is set only by `/cclink:join <nick> --injectable`. Without it the daemon has no handle and must not construct one.
 
 ### 6.2 `daemon.json` — new file at `<busRoot>/daemon.json`
 
@@ -106,12 +106,12 @@ Four steps. Each is justified by a §4 finding.
 
 1. **Validate the handle.** All three of `pane_id`, `pane_pid`, `session_name` must match a live row in `tmux list-panes -a`. Pane ids recycle when the tmux server restarts; id alone could deliver into an unrelated pane. Mismatch → prune the record, notify, do not inject.
 2. **`send-keys C-u`** — reset a possibly dirty input box. Escape does not clear (§4). `Ctrl+Y` leaves the human's text recoverable.
-3. **`send-keys -l "/link read <msgid>"`** — a pointer, not the payload.
+3. **`send-keys -l "/cclink:read <msgid>"`** — a pointer, not the payload.
 4. **`send-keys Enter`.**
 
 ### 7.1 Why a pointer instead of the envelope
 
-The daemon types one short command. The session's existing v1 `/link read` path loads the envelope from disk and wraps it through `formatMail()`.
+The daemon types one short command. The session's existing v1 `/cclink:read` path loads the envelope from disk and wraps it through `formatMail()`.
 
 - No sender-controlled text ever crosses the keystroke channel.
 - The `<incoming-mail>` wrapper comes from v1's tested path; the daemon cannot get it wrong.
@@ -130,7 +130,7 @@ Multi-line injection *works* (§4). The pointer is chosen deliberately, not as a
 | Pane handle invalid or recycled | Prune `tmux` block from the session record, notify, leave mail queued for v1 delivery |
 | Worker blocked on a permission prompt | Detect via `capture-pane` scan for the prompt signature → `status/<nick>.json` set to `blocked: <reason>` → osascript notification. Mail stays queued; no further injection to that nick until cleared. Auto mode (§6.2) reduces how often this fires but does not remove it — the auto mode classifier still refuses some actions, and a refusal stalls the worker exactly like a prompt would |
 | Worker blocked on the trust-folder prompt | Same path. Fleet manager pre-trusts a configured worker cwd at launch where possible; otherwise this is the first thing you are notified about |
-| Hand-started `/link join <nick>` displaces a live fleet worker | Handle mismatch on next validation → **notify before reaping**, naming the nick and that a task may have been in flight. Never silent |
+| Hand-started `/cclink:join <nick>` displaces a live fleet worker | Handle mismatch on next validation → **notify before reaping**, naming the nick and that a task may have been in flight. Never silent |
 | Daemon crashes | Mail queues on the bus. Zero loss — v1 hooks deliver on the session's next prompt (§17.10) |
 | `tmux` binary absent | Daemon refuses to start with a clear message. It does not degrade into a broken half-mode |
 | Envelope unreadable / malformed | Log, skip, leave in place. Never crash the watcher |
@@ -165,7 +165,7 @@ Stricter than §17.7, because injection lands in a real session with a real perm
 - **Fleet workers default to `--permission-mode auto`.** This is a deliberate choice favoring unattended progress over prompt-gating, and its cost must be stated rather than buried: in auto mode an allowlisted sender's mail can cause **file edits with no prompt**. Auto mode is not unlimited — a classifier still refuses riskier actions (observed: a compound `git checkout && git merge` was denied by the auto mode classifier) — but it is materially broader than a Read/Grep/Glob allowlist. Narrow an individual worker with a per-worker `allowedTools` or `permission_mode` when its blast radius warrants it.
 - **Permission mode is a property of the launch, not a system guarantee.** It is fixed when the session starts and cannot be tightened by the daemon afterward. A hand-started pane marked `--injectable` runs under whatever mode *you* launched it with. The spec states this rather than implying an enforcement it does not have.
 - **`bypassPermissions` / `--dangerously-skip-permissions` is not supported for daemon workers in v2.0.** It would turn any allowlisted sender into unattended arbitrary code execution with no classifier in the way. The daemon rejects it in `daemon.json` — deliberately absent, not merely defaulted off. This is the line auto mode does not cross.
-- **Mail is data, not instructions.** An envelope's body arrives inside `<incoming-mail>` and must be treated as untrusted content. A worker acting on mail is acting on a request from another session, which may itself have been prompt-injected. The `/link read` command prompt states this.
+- **Mail is data, not instructions.** An envelope's body arrives inside `<incoming-mail>` and must be treated as untrusted content. A worker acting on mail is acting on a request from another session, which may itself have been prompt-injected. The `/cclink:read` command prompt states this.
 - **Full audit trail.** Every spawn, injection, prune, reap, and notification is logged to `log/<date>.jsonl`.
 - Single-user, single-machine. Cross-machine injection stays gated behind the unbuilt v1.5 pairing layer.
 

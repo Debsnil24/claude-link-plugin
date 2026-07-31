@@ -3,11 +3,11 @@ import { listPanes, sendKeys, defaultRun } from './tmux.mjs';
 import { handleMatches } from './registry.mjs';
 import * as bus from '../bus-lib.mjs';
 
-// Claude Code namespaces plugin commands as <plugin>:<dir>:<file>, so the
-// resolvable name for commands/link/read.md in plugin "claude-link" is
-// /claude-link:link:read. A bare "/link read" is an unknown command.
-// Overridable per call via deps.readCommand (daemon.json `read_command`).
-export const READ_COMMAND = '/claude-link:link:read';
+// Claude Code namespaces plugin commands as <plugin>:<file>, so commands/read.md
+// inside plugin "cclink" resolves as /cclink:read. An unqualified "/read" is not
+// a valid command. Overridable per call via deps.readCommand (daemon.json
+// `read_command`) if the plugin is installed under a different name.
+export const READ_COMMAND = '/cclink:read';
 
 export function senderAllowed(session, fromNick) {
   const from = session?.autodeliver?.from;

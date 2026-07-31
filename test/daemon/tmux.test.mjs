@@ -19,9 +19,9 @@ test('sendKeys passes -l only when literal is set', () => {
   const calls = [];
   const run = (args) => { calls.push(args); return ''; };
   sendKeys('%0', 'C-u', {}, run);
-  sendKeys('%0', '/link read 01ABC', { literal: true }, run);
+  sendKeys('%0', '/cclink:read 01ABC', { literal: true }, run);
   assert.deepEqual(calls[0], ['send-keys', '-t', '%0', 'C-u']);
-  assert.deepEqual(calls[1], ['send-keys', '-t', '%0', '-l', '/link read 01ABC']);
+  assert.deepEqual(calls[1], ['send-keys', '-t', '%0', '-l', '/cclink:read 01ABC']);
 });
 
 test('tmuxAvailable is false when the binary is missing', () => {

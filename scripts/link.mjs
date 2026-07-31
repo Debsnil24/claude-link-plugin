@@ -34,9 +34,9 @@ const handlers = {
   },
   async send(p) {
     const from = bus.resolveNickBySession(p.session_id);
-    if (!from) return { code: 2, stderr: 'not joined — run /link join <nick>' };
+    if (!from) return { code: 2, stderr: 'not joined — run /cclink:join <nick>' };
     bus.heartbeat(from);
-    if (!bus.getSession(p.to)) return { code: 2, stderr: `no session named '${p.to}'. Run /link who` };
+    if (!bus.getSession(p.to)) return { code: 2, stderr: `no session named '${p.to}'. Run /cclink:who` };
     if (!bus.isNickLive(p.to)) { /* warn-but-allow: queued for return */ }
     const id = bus.sendEnvelope({ from, to: p.to, kind: 'message', subject: p.subject ?? '', body: p.body ?? '' });
     bus.appendLog({ actor: from, action: 'send', target: p.to, msgid: id });
@@ -44,9 +44,9 @@ const handlers = {
   },
   async handoff(p) {
     const from = bus.resolveNickBySession(p.session_id);
-    if (!from) return { code: 2, stderr: 'not joined — run /link join <nick>' };
+    if (!from) return { code: 2, stderr: 'not joined — run /cclink:join <nick>' };
     bus.heartbeat(from);
-    if (!bus.getSession(p.to)) return { code: 2, stderr: `no session named '${p.to}'. Run /link who` };
+    if (!bus.getSession(p.to)) return { code: 2, stderr: `no session named '${p.to}'. Run /cclink:who` };
     const files = p.files ?? [];
     for (const f of files) { if (!bus.fileExists(f)) return { code: 2, stderr: `file does not exist on sender: ${f}` }; }
     const id = bus.sendEnvelope({ from, to: p.to, kind: 'handoff', subject: p.subject ?? '',
@@ -56,7 +56,7 @@ const handlers = {
   },
   async reply(p) {
     const from = bus.resolveNickBySession(p.session_id);
-    if (!from) return { code: 2, stderr: 'not joined — run /link join <nick>' };
+    if (!from) return { code: 2, stderr: 'not joined — run /cclink:join <nick>' };
     bus.heartbeat(from);
     const orig = bus.readEnvelope(from, p.msgid);
     if (!orig) return { code: 2, stderr: `no message '${p.msgid}' in your inbox` };
@@ -67,7 +67,7 @@ const handlers = {
   },
   async status(p) {
     const nick = bus.resolveNickBySession(p.session_id);
-    if (!nick) return { code: 2, stderr: 'not joined — run /link join <nick>' };
+    if (!nick) return { code: 2, stderr: 'not joined — run /cclink:join <nick>' };
     bus.heartbeat(nick);
     bus.writeStatus(nick, p.text ?? '');
     bus.appendLog({ actor: nick, action: 'status' });

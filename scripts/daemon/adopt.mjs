@@ -9,7 +9,7 @@ import { paneReady, JOIN_COMMAND, workerSessionName } from './fleet.mjs';
 import { detectBlocked } from './notify.mjs';
 import * as bus from '../bus-lib.mjs';
 
-export const STOP_HOOK_COMMAND = '/claude-link:link:stop-hook';
+export const STOP_HOOK_COMMAND = '/cclink:stop-hook';
 
 const READY_TIMEOUT_MS = 90_000;
 const POLL_MS = 1_500;

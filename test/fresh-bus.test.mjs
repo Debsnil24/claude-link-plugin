@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 // A bus root that has NEVER been created — the state right after a fresh plugin
-// install, before anyone has run /link join.
+// install, before anyone has run /cclink:join.
 let dir;
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'link-')); process.env.LINK_BUS_ROOT = join(dir, 'never-created'); });
 afterEach(() => { delete process.env.LINK_BUS_ROOT; rmSync(dir, { recursive: true, force: true }); });

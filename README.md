@@ -4,7 +4,7 @@ Link multiple Claude Code sessions on one machine so they can **message each oth
 
 - **Cross-platform:** macOS, Linux, native Windows (cmd/PowerShell — no WSL required).
 - **Zero dependencies:** pure Node.js standard library. The only runtime requirement is Node, which Claude Code already ships.
-- **Opt-in & side-effect-free:** does nothing until you run `/link join`.
+- **Opt-in & side-effect-free:** does nothing until you run `/cclink:join`.
 
 > Status: v1 in development. See `docs/superpowers/specs/2026-05-30-claude-link-cross-platform-design.md` for the full design and `docs/superpowers/plans/2026-05-30-claude-link-v1.md` for the build plan.
 
@@ -23,45 +23,45 @@ Two Claude Code sessions, in different directories:
 
 ```
 # session A
-/link join alpha
+/cclink:join alpha
 
 # session B
-/link join beta
-/link who                      # see who's online
+/cclink:join beta
+/cclink:who                      # see who's online
 
 # session A
-/link send beta "can you check the pricing page?"
+/cclink:send beta "can you check the pricing page?"
 ```
 
 Session B sees the message injected at the top of its next prompt. To reply:
 
 ```
 # session B
-/link reply <msgid> "on it — found the bug"
+/cclink:reply <msgid> "on it — found the bug"
 ```
 
 ## Commands
 
 | Command | What it does |
 |---|---|
-| `/link join <nick>` | Join the bus under a nickname |
-| `/link leave` | Leave the bus |
-| `/link send <to> "msg"` | Send a free-text message |
-| `/link handoff <to> "goal" [--files a,b] [--constraints "…"]` | Hand off a structured task |
-| `/link reply <msgid> "msg"` | Reply to a message |
-| `/link status "text"` | Broadcast your current status |
-| `/link who` | List live sessions |
-| `/link inbox [--all]` | List pending mail |
-| `/link read <msgid>` | Read a message |
-| `/link replay <msgid>` | Re-queue a processed message |
-| `/link tail [--n 20]` | Recent bus log |
-| `/link gc` | Clean up old mail / orphan blobs |
-| `/link stop-hook off\|notify\|autodeliver [--from a,b]` | Set delivery mode (see below) |
-| `/link watch [--interval 5m]` | Self-poll this session for commands |
-| `/link enable-statusline` / `disable-statusline` | Show nick + 📬 count in the statusline |
-| `/link enable-remote <transport>` | (v1 stub — arrives in v1.5) |
+| `/cclink:join <nick>` | Join the bus under a nickname |
+| `/cclink:leave` | Leave the bus |
+| `/cclink:send <to> "msg"` | Send a free-text message |
+| `/cclink:handoff <to> "goal" [--files a,b] [--constraints "…"]` | Hand off a structured task |
+| `/cclink:reply <msgid> "msg"` | Reply to a message |
+| `/cclink:status "text"` | Broadcast your current status |
+| `/cclink:who` | List live sessions |
+| `/cclink:inbox [--all]` | List pending mail |
+| `/cclink:read <msgid>` | Read a message |
+| `/cclink:replay <msgid>` | Re-queue a processed message |
+| `/cclink:tail [--n 20]` | Recent bus log |
+| `/cclink:gc` | Clean up old mail / orphan blobs |
+| `/cclink:stop-hook off\|notify\|autodeliver [--from a,b]` | Set delivery mode (see below) |
+| `/cclink:watch [--interval 5m]` | Self-poll this session for commands |
+| `/cclink:enable-statusline` / `disable-statusline` | Show nick + 📬 count in the statusline |
+| `/cclink:enable-remote <transport>` | (v1 stub — arrives in v1.5) |
 
-## Delivery modes (`/link stop-hook`)
+## Delivery modes (`/cclink:stop-hook`)
 
 - **off** (default) — mail arrives on your next prompt. Zero token cost when idle.
 - **notify** — when you finish a turn with mail waiting, you get a reminder. Still no auto-action.
@@ -74,7 +74,7 @@ Session B sees the message injected at the top of its next prompt. To reply:
 | Need | Use |
 |---|---|
 | React in seconds while a session is open | `autodeliver` mode |
-| Check every few **minutes**, same session | `/link watch` |
+| Check every few **minutes**, same session | `/cclink:watch` |
 | Run every few **hours**, no terminal open | a Claude Code scheduled agent (recipe in spec §10.4) |
 
 Hooks are token-free; cost is only incurred for real work turns. See spec §12.1 for the token model.
@@ -112,7 +112,7 @@ Declare the fleet in `~/.claude/link/daemon.json`:
   "max_concurrent_injections": 2 }
 ```
 
-Then mark a session as a delivery target with `/link join <nick> --injectable`.
+Then mark a session as a delivery target with `/cclink:join <nick> --injectable`.
 **No `--injectable`, no injection** — registration is the security boundary. A session
 without it still sends and receives mail through the normal v1 hooks.
 
@@ -129,9 +129,9 @@ link-daemon log [--n 50]   # audit trail
 
 The daemon validates the pane handle (id **and** pid **and** session name — pane ids
 recycle when the tmux server restarts), clears the input box with `C-u`, types
-`/link read <msgid>`, and presses Enter. It types a **pointer, never the payload**, so
+`/cclink:read <msgid>`, and presses Enter. It types a **pointer, never the payload**, so
 sender-controlled text never crosses the keystroke channel; the session's own
-`/link read` wraps the envelope in `<incoming-mail>`.
+`/cclink:read` wraps the envelope in `<incoming-mail>`.
 
 If you had text half-typed, `Ctrl+Y` restores it.
 

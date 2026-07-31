@@ -30,8 +30,8 @@ test('adoptSession waits for readiness, then types join and stop-hook in order',
   });
   assert.equal(r.ok, true);
   assert.deepEqual(typed, [
-    '/claude-link:link:join docs --injectable',
-    '/claude-link:link:stop-hook off --from ctrl',
+    '/cclink:join docs --injectable',
+    '/cclink:stop-hook off --from ctrl',
   ]);
 });
 
@@ -73,7 +73,7 @@ test('adoptSession skips the stop-hook line when no allowlist is given', async (
     registered: () => true,
   });
   assert.equal(r.ok, true);
-  assert.deepEqual(typed, ['/claude-link:link:join docs --injectable']);
+  assert.deepEqual(typed, ['/cclink:join docs --injectable']);
 });
 
 test('releaseSession kills the tmux session and deregisters from the bus', async () => {

@@ -84,18 +84,16 @@ export function startFleet(cfg, deps = {}) {
 
 // --- bootstrap ---------------------------------------------------------------
 // A freshly launched worker is a bare `claude` sitting at its prompt: it has never
-// run `/link join --injectable`, so the daemon has no handle for it and can never
+// run `/cclink:join --injectable`, so the daemon has no handle for it and can never
 // deliver. The daemon types that join itself, into the pane it just created.
 //
 // Runs from the tick loop rather than from startFleet, so a slow boot or a trust
 // prompt is handled by the next tick instead of racing a fixed sleep.
 
-// Claude Code namespaces plugin commands as <plugin>:<dir>:<file>. Since these
-// live at commands/link/join.md inside plugin "claude-link", the resolvable name
-// is /claude-link:link:join — a bare "/link join" is an unknown command.
-// Overridable via daemon.json `join_command` if the plugin is installed under a
-// different name.
-export const JOIN_COMMAND = '/claude-link:link:join';
+// Claude Code namespaces plugin commands as <plugin>:<file>, so commands/join.md
+// inside plugin "cclink" resolves as /cclink:join. Overridable via daemon.json
+// `join_command` if the plugin is installed under a different name.
+export const JOIN_COMMAND = '/cclink:join';
 
 // Tolerant readiness matchers — TUI copy shifts between Claude Code versions.
 const READY_SIGNATURES = [/⏵⏵/, /for shortcuts/i, /\n❯/];

@@ -17,7 +17,7 @@ export async function onStop(input) {
 
   if (s.stop_hook_mode === 'notify') {
     return { stdout: bus.countPending(nick) > 0
-      ? `<system-reminder>You have ${bus.countPending(nick)} new link messages. Run /link inbox to view, or they'll appear on your next prompt.</system-reminder>`
+      ? `<system-reminder>You have ${bus.countPending(nick)} new link messages. Run /cclink:inbox to view, or they'll appear on your next prompt.</system-reminder>`
       : '' };
   }
 

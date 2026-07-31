@@ -54,7 +54,7 @@ test('start stays resident: returns a stop handle and a periodic tick', async ()
   const r = await runDaemon('start', { tmuxOk: true, run: () => '', detached: true });
   assert.equal(r.code, 0);
   // A daemon with no injectable sessions yet must STILL be resident — fleet workers
-  // have not run /link join --injectable at this point.
+  // have not run /cclink:join --injectable at this point.
   assert.equal(typeof r.stop, 'function');
   assert.equal(r.resident, true);
   r.stop();
