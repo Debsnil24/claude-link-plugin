@@ -13,9 +13,17 @@ const handlers = {
       const age = Math.round((Date.now() - new Date(s.last_seen).getTime()) / 1000);
       return { code: 2, stderr: `nick '${p.nick}' is taken by ${s.cwd} (last seen ${age}s ago)` };
     }
-    bus.registerSession(p.nick, p.session_id, p.cwd);
+    if (p.injectable && !(p.pane_id && p.pane_pid && p.tmux_session)) {
+      return { code: 2, stderr: 'not inside tmux — --injectable needs a pane handle ($TMUX_PANE)' };
+    }
+    const s = bus.registerSession(p.nick, p.session_id, p.cwd);
+    if (p.injectable) {
+      s.injectable = true;
+      s.tmux = { pane_id: p.pane_id, pane_pid: Number(p.pane_pid), session_name: p.tmux_session };
+      bus.writeSession(s);
+    }
     bus.appendLog({ actor: p.nick, action: 'join' });
-    return { code: 0, stdout: `joined as ${p.nick}` };
+    return { code: 0, stdout: `joined as ${p.nick}${p.injectable ? ' (injectable)' : ''}` };
   },
   async leave(p) {
     const nick = bus.resolveNickBySession(p.session_id);
