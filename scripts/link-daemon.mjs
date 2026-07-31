@@ -8,6 +8,7 @@ import { injectableSessions, pruneStale } from './daemon/registry.mjs';
 import { listPanes, capturePane } from './daemon/tmux.mjs';
 import { deliverPending, watchInbox } from './daemon/watch.mjs';
 import { detectBlocked, markBlocked } from './daemon/notify.mjs';
+import { adoptSession } from './daemon/adopt.mjs';
 
 function tick(deps = {}) {
   const panes = deps.panes || listPanes(deps.run);
@@ -94,6 +95,19 @@ const handlers = {
     return { code: 0, stdout: lines.join('\n') || '(no workers configured)' };
   },
 
+  // Register a hand-started tmux session (see the `cclink` shell wrapper).
+  async adopt(deps = {}) {
+    bus.ensureDirs();
+    if (!deps.nick) return { code: 2, stderr: 'usage: link-daemon adopt <nick> [--from a,b]' };
+    const r = await adoptSession(deps.nick, { from: deps.from, session: deps.session }, deps);
+    if (!r.ok) return { code: 2, stderr: r.reason };
+    return {
+      code: 0,
+      stdout: `${deps.nick} joined as injectable`
+        + (r.allowlisted.length ? `, allowlisted: ${r.allowlisted.join(', ')}` : ' (no allowlist — nobody can drive it yet)'),
+    };
+  },
+
   async log(deps = {}) {
     return { code: 0, stdout: bus.tailLog(deps.n || 50).join('\n') };
   },
@@ -108,8 +122,14 @@ export async function runDaemon(verb, deps) {
 
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   const verb = process.argv[2];
-  const nFlag = process.argv.indexOf('--n');
-  const deps = nFlag !== -1 ? { n: Number(process.argv[nFlag + 1]) || 50 } : {};
+  const argv = process.argv.slice(3);
+  const flag = (name) => { const i = argv.indexOf(name); return i === -1 ? undefined : argv[i + 1]; };
+  const deps = {
+    nick: argv[0] && !argv[0].startsWith('--') ? argv[0] : undefined,
+    from: (flag('--from') || '').split(',').filter(Boolean),
+    session: flag('--session'),
+    n: Number(flag('--n')) || 50,
+  };
   const r = await runDaemon(verb, deps);
   if (r.stdout) process.stdout.write(r.stdout + '\n');
   if (r.stderr) process.stderr.write(r.stderr + '\n');
