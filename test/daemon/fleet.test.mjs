@@ -75,3 +75,20 @@ test('D7: startFleet creates one detached session per worker', async () => {
   assert.deepEqual(calls[0], ['new-session', '-d', '-s', 'cc-backend', '-c', '/abs',
     'claude --permission-mode auto --strict-mcp-config']);
 });
+
+test('argv is shell-quoted when joined — multi-word allowedTools survives', async () => {
+  const { buildWorkerCommand } = await import('../../scripts/daemon/fleet.mjs');
+  const cmd = buildWorkerCommand({ nick: 'b', cwd: '/abs', allowedTools: ['Read', 'Bash(npm test:*)'] },
+    { permission_mode: 'auto' });
+  // The whole tool list must reach claude as ONE argument.
+  assert.match(cmd, /--allowedTools 'Read Bash\(npm test:\*\)'/);
+  assert.equal(cmd.includes("'claude'"), false); // plain words stay unquoted
+});
+
+test('startFleet passes the quoted command to tmux', async () => {
+  const { startFleet } = await import('../../scripts/daemon/fleet.mjs');
+  const calls = [];
+  startFleet({ permission_mode: 'auto', workers: [{ nick: 'b', cwd: '/abs', allowedTools: ['Read', 'Grep'] }] },
+    { run: (a) => { calls.push(a); return ''; }, tmuxOk: true });
+  assert.match(calls[0][6], /--allowedTools 'Read Grep'/);
+});

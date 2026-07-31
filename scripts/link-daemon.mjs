@@ -1,5 +1,7 @@
 // scripts/link-daemon.mjs — CLI entry. Separate binary from /link; v1 stays zero-install.
 import { pathToFileURL } from 'node:url';
+import { join } from 'node:path';
+import { watch, mkdirSync } from 'node:fs';
 import * as bus from './bus-lib.mjs';
 import { readDaemonConfig, startFleet, stopFleet, workerSessionName } from './daemon/fleet.mjs';
 import { injectableSessions, pruneStale } from './daemon/registry.mjs';
@@ -13,7 +15,13 @@ function tick(deps = {}) {
   for (const s of injectableSessions()) {
     const text = capturePane(s.tmux.pane_id, deps.run);
     const reason = detectBlocked(text);
-    if (reason) { markBlocked(s.nick, reason, deps.spawn); continue; }
+    if (reason) {
+      // Notify once per distinct block, not once per tick — a blocked worker with a
+      // busy inbox would otherwise become a notification storm.
+      const prev = bus.readStatus(s.nick);
+      if (!prev || prev.text !== `blocked: ${reason}`) markBlocked(s.nick, reason, deps.spawn);
+      continue;
+    }
     deliverPending(s, { ...deps, panes });
   }
 }
@@ -27,11 +35,39 @@ const handlers = {
     try { started = startFleet(cfg, deps).started; }
     catch (e) { return { code: 2, stderr: e.message }; }
 
-    const stops = [];
-    for (const s of injectableSessions()) stops.push(watchInbox(s.nick, () => tick(deps)));
-    tick(deps);
-    process.on('SIGINT', () => { stops.forEach(fn => fn()); process.exit(0); });
-    return { code: 0, stdout: `daemon started — workers: ${started.join(', ')}` };
+    // A freshly launched fleet worker has NOT run `/link join --injectable` yet, so
+    // injectableSessions() is empty right now. Watchers must be (re)attached as nicks
+    // register, and the daemon must stay resident meanwhile — hence the sessions
+    // watcher plus a periodic tick, not a one-shot scan.
+    const inboxStops = new Map();
+
+    function syncWatchers() {
+      for (const s of injectableSessions()) {
+        if (inboxStops.has(s.nick)) continue;
+        inboxStops.set(s.nick, watchInbox(s.nick, () => tick(deps)));
+      }
+      tick(deps);
+    }
+
+    const sessionsDir = join(bus.busRoot(), 'sessions');
+    mkdirSync(sessionsDir, { recursive: true });
+    const sessionsWatcher = watch(sessionsDir, () => { try { syncWatchers(); } catch {} });
+    const interval = setInterval(() => { try { syncWatchers(); } catch {} },
+      deps.tickMs || 15_000);
+
+    const stop = () => {
+      clearInterval(interval);
+      sessionsWatcher.close();
+      for (const fn of inboxStops.values()) fn();
+      inboxStops.clear();
+    };
+
+    syncWatchers();
+    if (!deps.detached) process.on('SIGINT', () => { stop(); process.exit(0); });
+    return {
+      code: 0, resident: true, stop,
+      stdout: `daemon started — workers: ${started.join(', ')} (watching for --injectable registrations)`,
+    };
   },
 
   async stop(deps = {}) {
@@ -68,7 +104,9 @@ export async function runDaemon(verb, deps) {
 
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   const verb = process.argv[2];
-  const r = await runDaemon(verb);
+  const nFlag = process.argv.indexOf('--n');
+  const deps = nFlag !== -1 ? { n: Number(process.argv[nFlag + 1]) || 50 } : {};
+  const r = await runDaemon(verb, deps);
   if (r.stdout) process.stdout.write(r.stdout + '\n');
   if (r.stderr) process.stderr.write(r.stderr + '\n');
   // `start` stays resident: the fs.watch handles keep the event loop alive.

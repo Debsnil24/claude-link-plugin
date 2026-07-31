@@ -28,6 +28,19 @@ export function buildWorkerArgv(worker, cfg) {
   return argv;
 }
 
+// tmux runs `new-session <command>` through a shell, so a joined argv must be quoted
+// per argument — otherwise `--allowedTools "Read Grep"` splits into two words and
+// `Bash(npm test:*)` is mangled by the shell. Repo constraint: no free text on a
+// command line (CLAUDE.md).
+const SAFE = /^[A-Za-z0-9_\-./=:]+$/;
+export function shellQuote(arg) {
+  return SAFE.test(arg) ? arg : `'${String(arg).replace(/'/g, `'\\''`)}'`;
+}
+
+export function buildWorkerCommand(worker, cfg) {
+  return buildWorkerArgv(worker, cfg).map(shellQuote).join(' ');
+}
+
 function assertMode(mode) {
   if (mode === 'bypassPermissions') {
     throw new Error('bypassPermissions is not supported for daemon workers (spec §10)');
@@ -47,7 +60,7 @@ export function startFleet(cfg, deps = {}) {
 
   const started = [];
   for (const w of cfg.workers) {
-    newSession(workerSessionName(w.nick), w.cwd, buildWorkerArgv(w, cfg).join(' '), run);
+    newSession(workerSessionName(w.nick), w.cwd, buildWorkerCommand(w, cfg), run);
     try { bus.appendLog({ actor: 'daemon', action: 'join', target: w.nick }); } catch {}
     started.push(w.nick);
   }

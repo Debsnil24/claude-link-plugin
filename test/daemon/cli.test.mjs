@@ -45,3 +45,17 @@ test('start refuses when no workers are configured', async () => {
   assert.equal(r.code, 2);
   assert.match(r.stderr, /no workers/);
 });
+
+test('start stays resident: returns a stop handle and a periodic tick', async () => {
+  mkdirSync(join(dir, 'link'), { recursive: true });
+  writeFileSync(join(dir, 'link', 'daemon.json'),
+    JSON.stringify({ v: 1, workers: [{ nick: 'backend', cwd: '/abs' }] }));
+  const { runDaemon } = await import('../../scripts/link-daemon.mjs');
+  const r = await runDaemon('start', { tmuxOk: true, run: () => '', detached: true });
+  assert.equal(r.code, 0);
+  // A daemon with no injectable sessions yet must STILL be resident — fleet workers
+  // have not run /link join --injectable at this point.
+  assert.equal(typeof r.stop, 'function');
+  assert.equal(r.resident, true);
+  r.stop();
+});
