@@ -1,7 +1,8 @@
 // scripts/daemon/fleet.mjs — reads daemon.json, launches and reaps tmux-hosted workers.
 import { join } from 'node:path';
 import { existsSync, readFileSync } from 'node:fs';
-import { tmuxAvailable, newSession, killSession, defaultRun } from './tmux.mjs';
+import { tmuxAvailable, newSession, killSession, defaultRun, listPanes, capturePane, sendKeys } from './tmux.mjs';
+import { detectBlocked, markBlocked } from './notify.mjs';
 import * as bus from '../bus-lib.mjs';
 
 const VALID_MODES = ['acceptEdits', 'auto', 'manual', 'dontAsk', 'plan'];
@@ -65,6 +66,60 @@ export function startFleet(cfg, deps = {}) {
     started.push(w.nick);
   }
   return { started };
+}
+
+// --- bootstrap ---------------------------------------------------------------
+// A freshly launched worker is a bare `claude` sitting at its prompt: it has never
+// run `/link join --injectable`, so the daemon has no handle for it and can never
+// deliver. The daemon types that join itself, into the pane it just created.
+//
+// Runs from the tick loop rather than from startFleet, so a slow boot or a trust
+// prompt is handled by the next tick instead of racing a fixed sleep.
+
+// Tolerant readiness matchers — TUI copy shifts between Claude Code versions.
+const READY_SIGNATURES = [/⏵⏵/, /for shortcuts/i, /\n❯/];
+const BOOTSTRAP_RETRY_MS = 60_000;
+const bootstrapAttempts = new Map();   // nick -> timestamp
+export function clearBootstrapState() { bootstrapAttempts.clear(); }
+
+export function paneReady(text) {
+  return READY_SIGNATURES.some(re => re.test(text));
+}
+
+export function bootstrapPending(cfg, deps = {}) {
+  const run = deps.run || defaultRun;
+  const nowMs = deps.now !== undefined ? deps.now : Date.now();
+  const done = [];
+
+  for (const w of cfg.workers) {
+    // Already registered? Nothing to do — this is the success exit.
+    const s = bus.getSession(w.nick);
+    if (s && s.injectable && s.tmux) continue;
+
+    const last = bootstrapAttempts.get(w.nick);
+    if (last !== undefined && nowMs - last < BOOTSTRAP_RETRY_MS) continue;
+
+    const panes = deps.panes || listPanes(run);
+    const pane = panes.find(p => p.session_name === workerSessionName(w.nick));
+    if (!pane) continue;                       // worker not up yet
+
+    const text = capturePane(pane.pane_id, run);
+    const blocked = detectBlocked(text);
+    if (blocked) {                             // trust prompt etc. — never type into a dialog
+      if (deps.onBlocked) deps.onBlocked(w.nick, blocked);
+      else markBlocked(w.nick, blocked, deps.spawn);
+      continue;
+    }
+    if (!paneReady(text)) continue;            // still booting; try again next tick
+
+    sendKeys(pane.pane_id, 'C-u', {}, run);
+    sendKeys(pane.pane_id, `/link join ${w.nick} --injectable`, { literal: true }, run);
+    sendKeys(pane.pane_id, 'Enter', {}, run);
+    bootstrapAttempts.set(w.nick, nowMs);
+    try { bus.appendLog({ actor: 'daemon', action: 'join', target: w.nick }); } catch {}
+    done.push(w.nick);
+  }
+  return done;
 }
 
 export function stopFleet(cfg, deps = {}) {

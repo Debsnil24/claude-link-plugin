@@ -92,3 +92,88 @@ test('startFleet passes the quoted command to tmux', async () => {
     { run: (a) => { calls.push(a); return ''; }, tmuxOk: true });
   assert.match(calls[0][6], /--allowedTools 'Read Grep'/);
 });
+
+// --- bootstrap: fleet workers must self-register or the daemon never gets a handle ---
+
+const READY_PANE = '  ⏵⏵ auto mode on (shift+tab to cycle)\n❯ \n';
+const TRUST_PANE = 'Quick safety check: Is this a project you created or one you trust?\n 1. Yes, I trust this folder\n';
+const BOOTING_PANE = '\n\n\n';
+
+test('bootstrap types the join command once the pane is ready', async () => {
+  const { bootstrapPending, clearBootstrapState } = await import('../../scripts/daemon/fleet.mjs');
+  clearBootstrapState();
+  const typed = [];
+  const run = (args) => {
+    if (args[0] === 'capture-pane') return READY_PANE;
+    if (args[0] === 'send-keys' && args[3] === '-l') typed.push(args[4]);
+    return '';
+  };
+  bootstrapPending({ workers: [{ nick: 'backend', cwd: '/abs' }] },
+    { run, panes: [{ pane_id: '%1', pane_pid: 1, session_name: 'cc-backend' }] });
+  assert.deepEqual(typed, ['/link join backend --injectable']);
+});
+
+test('bootstrap does not type into a trust prompt', async () => {
+  const { bootstrapPending, clearBootstrapState } = await import('../../scripts/daemon/fleet.mjs');
+  clearBootstrapState();
+  const typed = [];
+  const run = (args) => {
+    if (args[0] === 'capture-pane') return TRUST_PANE;
+    if (args[0] === 'send-keys') typed.push(args);
+    return '';
+  };
+  const blocked = [];
+  bootstrapPending({ workers: [{ nick: 'backend', cwd: '/abs' }] },
+    { run, panes: [{ pane_id: '%1', pane_pid: 1, session_name: 'cc-backend' }],
+      onBlocked: (nick, reason) => blocked.push([nick, reason]) });
+  assert.deepEqual(typed, []);
+  assert.equal(blocked.length, 1);
+  assert.match(blocked[0][1], /trust/i);
+});
+
+test('bootstrap waits while the pane is still booting', async () => {
+  const { bootstrapPending, clearBootstrapState } = await import('../../scripts/daemon/fleet.mjs');
+  clearBootstrapState();
+  const typed = [];
+  const run = (args) => {
+    if (args[0] === 'capture-pane') return BOOTING_PANE;
+    if (args[0] === 'send-keys') typed.push(args);
+    return '';
+  };
+  bootstrapPending({ workers: [{ nick: 'backend', cwd: '/abs' }] },
+    { run, panes: [{ pane_id: '%1', pane_pid: 1, session_name: 'cc-backend' }] });
+  assert.deepEqual(typed, []);
+});
+
+test('bootstrap does not retype while the first attempt is still in flight', async () => {
+  const { bootstrapPending, clearBootstrapState } = await import('../../scripts/daemon/fleet.mjs');
+  clearBootstrapState();
+  const typed = [];
+  const run = (args) => {
+    if (args[0] === 'capture-pane') return READY_PANE;
+    if (args[0] === 'send-keys' && args[3] === '-l') typed.push(args[4]);
+    return '';
+  };
+  const deps = { run, panes: [{ pane_id: '%1', pane_pid: 1, session_name: 'cc-backend' }] };
+  bootstrapPending({ workers: [{ nick: 'backend', cwd: '/abs' }] }, { ...deps, now: 0 });
+  bootstrapPending({ workers: [{ nick: 'backend', cwd: '/abs' }] }, { ...deps, now: 5_000 });
+  assert.deepEqual(typed, ['/link join backend --injectable']);
+});
+
+test('bootstrap skips a nick that is already injectable', async () => {
+  const bus = await import('../../scripts/bus-lib.mjs');
+  bus.ensureDirs();
+  bus.writeSession({ v: 1, nick: 'backend', cwd: '/abs', last_seen: new Date().toISOString(),
+    injectable: true, tmux: { pane_id: '%1', pane_pid: 1, session_name: 'cc-backend' } });
+  const { bootstrapPending, clearBootstrapState } = await import('../../scripts/daemon/fleet.mjs');
+  clearBootstrapState();
+  const typed = [];
+  const run = (args) => {
+    if (args[0] === 'capture-pane') return READY_PANE;
+    if (args[0] === 'send-keys') typed.push(args);
+    return '';
+  };
+  bootstrapPending({ workers: [{ nick: 'backend', cwd: '/abs' }] },
+    { run, panes: [{ pane_id: '%1', pane_pid: 1, session_name: 'cc-backend' }] });
+  assert.deepEqual(typed, []);
+});

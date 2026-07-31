@@ -3,7 +3,7 @@ import { pathToFileURL } from 'node:url';
 import { join } from 'node:path';
 import { watch, mkdirSync } from 'node:fs';
 import * as bus from './bus-lib.mjs';
-import { readDaemonConfig, startFleet, stopFleet, workerSessionName } from './daemon/fleet.mjs';
+import { readDaemonConfig, startFleet, stopFleet, workerSessionName, bootstrapPending } from './daemon/fleet.mjs';
 import { injectableSessions, pruneStale } from './daemon/registry.mjs';
 import { listPanes, capturePane } from './daemon/tmux.mjs';
 import { deliverPending, watchInbox } from './daemon/watch.mjs';
@@ -11,6 +11,9 @@ import { detectBlocked, markBlocked } from './daemon/notify.mjs';
 
 function tick(deps = {}) {
   const panes = deps.panes || listPanes(deps.run);
+  // Fleet workers boot as a bare `claude` and have not joined the bus; type the
+  // join for them so they become injectable without a human attaching.
+  try { bootstrapPending(readDaemonConfig(), { ...deps, panes }); } catch {}
   pruneStale(panes, deps);
   for (const s of injectableSessions()) {
     const text = capturePane(s.tmux.pane_id, deps.run);
