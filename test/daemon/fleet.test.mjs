@@ -70,9 +70,9 @@ test('D7: startFleet creates one detached session per worker', async () => {
   const calls = [];
   const r = startFleet(
     { permission_mode: 'auto', workers: [{ nick: 'backend', cwd: '/abs' }, { nick: 'docs', cwd: '/abs2' }] },
-    { run: (a) => { calls.push(a); return ''; }, tmuxOk: true });
+    { run: (a) => { calls.push(a); return ''; }, tmuxOk: true, panes: [] });
   assert.deepEqual(r.started, ['backend', 'docs']);
-  assert.deepEqual(calls[0], ['new-session', '-d', '-s', 'cc-backend', '-c', '/abs',
+  assert.deepEqual(calls.find(c => c[0] === 'new-session'), ['new-session', '-d', '-s', 'cc-backend', '-c', '/abs',
     'claude --permission-mode auto --strict-mcp-config']);
 });
 
@@ -89,8 +89,8 @@ test('startFleet passes the quoted command to tmux', async () => {
   const { startFleet } = await import('../../scripts/daemon/fleet.mjs');
   const calls = [];
   startFleet({ permission_mode: 'auto', workers: [{ nick: 'b', cwd: '/abs', allowedTools: ['Read', 'Grep'] }] },
-    { run: (a) => { calls.push(a); return ''; }, tmuxOk: true });
-  assert.match(calls[0][6], /--allowedTools 'Read Grep'/);
+    { run: (a) => { calls.push(a); return ''; }, tmuxOk: true, panes: [] });
+  assert.match(calls.find(c => c[0] === 'new-session')[6], /--allowedTools 'Read Grep'/);
 });
 
 // --- bootstrap: fleet workers must self-register or the daemon never gets a handle ---
@@ -207,4 +207,28 @@ test('the join command name is overridable from daemon.json', async () => {
   bootstrapPending({ workers: [{ nick: 'backend', cwd: '/abs' }], join_command: '/link:join' },
     { run, panes: [{ pane_id: '%1', pane_pid: 1, session_name: 'cc-backend' }] });
   assert.deepEqual(typed, ['/link:join backend --injectable']);
+});
+
+test('startFleet adopts an existing worker session instead of crashing', async () => {
+  const { startFleet } = await import('../../scripts/daemon/fleet.mjs');
+  const calls = [];
+  const r = startFleet(
+    { permission_mode: 'auto', workers: [{ nick: 'backend', cwd: '/abs' }, { nick: 'docs', cwd: '/abs2' }] },
+    { run: (a) => { calls.push(a); return ''; }, tmuxOk: true,
+      panes: [{ pane_id: '%0', pane_pid: 1, session_name: 'cc-backend' }] });
+  // backend already exists -> adopted, not recreated. docs is new -> launched.
+  assert.deepEqual(r.adopted, ['backend']);
+  assert.deepEqual(r.started, ['docs']);
+  assert.equal(calls.filter(c => c[0] === 'new-session').length, 1);
+});
+
+test('a duplicate-session error from tmux is not fatal', async () => {
+  const { startFleet } = await import('../../scripts/daemon/fleet.mjs');
+  const run = (args) => {
+    if (args[0] === 'new-session') throw new Error('duplicate session: cc-backend');
+    return '';
+  };
+  const r = startFleet({ permission_mode: 'auto', workers: [{ nick: 'backend', cwd: '/abs' }] },
+    { run, tmuxOk: true, panes: [] });
+  assert.deepEqual(r.adopted, ['backend']);
 });

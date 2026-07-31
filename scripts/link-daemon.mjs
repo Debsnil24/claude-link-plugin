@@ -34,8 +34,8 @@ const handlers = {
     bus.ensureDirs();
     const cfg = readDaemonConfig();
     if (!cfg.workers.length) return { code: 2, stderr: 'no workers in daemon.json' };
-    let started;
-    try { started = startFleet(cfg, deps).started; }
+    let started, adopted;
+    try { ({ started, adopted } = startFleet(cfg, deps)); }
     catch (e) { return { code: 2, stderr: e.message }; }
 
     // A freshly launched fleet worker has NOT run `/link join --injectable` yet, so
@@ -69,7 +69,8 @@ const handlers = {
     if (!deps.detached) process.on('SIGINT', () => { stop(); process.exit(0); });
     return {
       code: 0, resident: true, stop,
-      stdout: `daemon started — workers: ${started.join(', ')} (watching for --injectable registrations)`,
+      stdout: `daemon started — launched: ${started.join(', ') || '(none)'}`
+        + `${adopted.length ? `, adopted: ${adopted.join(', ')}` : ''}`,
     };
   },
 

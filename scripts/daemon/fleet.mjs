@@ -59,13 +59,27 @@ export function startFleet(cfg, deps = {}) {
   assertMode(cfg.permission_mode || 'auto');
   for (const w of cfg.workers) if (w.permission_mode) assertMode(w.permission_mode);
 
-  const started = [];
+  // Restarting the daemon while its workers are still alive must adopt them, not
+  // crash on tmux's "duplicate session". Adopted workers keep their context.
+  const panes = deps.panes || listPanes(run);
+  const live = new Set(panes.map(p => p.session_name));
+
+  const started = [], adopted = [];
   for (const w of cfg.workers) {
-    newSession(workerSessionName(w.nick), w.cwd, buildWorkerCommand(w, cfg), run);
-    try { bus.appendLog({ actor: 'daemon', action: 'join', target: w.nick }); } catch {}
-    started.push(w.nick);
+    const name = workerSessionName(w.nick);
+    if (live.has(name)) { adopted.push(w.nick); continue; }
+    try {
+      newSession(name, w.cwd, buildWorkerCommand(w, cfg), run);
+      started.push(w.nick);
+      try { bus.appendLog({ actor: 'daemon', action: 'join', target: w.nick }); } catch {}
+    } catch (e) {
+      // Raced with something else creating it, or tmux disagrees with our pane
+      // listing — either way the session exists, which is what we wanted.
+      if (/duplicate session/i.test(e.message)) { adopted.push(w.nick); continue; }
+      throw e;
+    }
   }
-  return { started };
+  return { started, adopted };
 }
 
 // --- bootstrap ---------------------------------------------------------------
