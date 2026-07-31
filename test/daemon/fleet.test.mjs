@@ -110,7 +110,7 @@ test('bootstrap types the join command once the pane is ready', async () => {
   };
   bootstrapPending({ workers: [{ nick: 'backend', cwd: '/abs' }] },
     { run, panes: [{ pane_id: '%1', pane_pid: 1, session_name: 'cc-backend' }] });
-  assert.deepEqual(typed, ['/link join backend --injectable']);
+  assert.deepEqual(typed, ['/claude-link:link:join backend --injectable']);
 });
 
 test('bootstrap does not type into a trust prompt', async () => {
@@ -157,7 +157,7 @@ test('bootstrap does not retype while the first attempt is still in flight', asy
   const deps = { run, panes: [{ pane_id: '%1', pane_pid: 1, session_name: 'cc-backend' }] };
   bootstrapPending({ workers: [{ nick: 'backend', cwd: '/abs' }] }, { ...deps, now: 0 });
   bootstrapPending({ workers: [{ nick: 'backend', cwd: '/abs' }] }, { ...deps, now: 5_000 });
-  assert.deepEqual(typed, ['/link join backend --injectable']);
+  assert.deepEqual(typed, ['/claude-link:link:join backend --injectable']);
 });
 
 test('bootstrap skips a nick that is already injectable', async () => {
@@ -176,4 +176,35 @@ test('bootstrap skips a nick that is already injectable', async () => {
   bootstrapPending({ workers: [{ nick: 'backend', cwd: '/abs' }] },
     { run, panes: [{ pane_id: '%1', pane_pid: 1, session_name: 'cc-backend' }] });
   assert.deepEqual(typed, []);
+});
+
+test('bootstrap types the plugin-qualified command name, not the bare one', async () => {
+  const { bootstrapPending, clearBootstrapState, JOIN_COMMAND } = await import('../../scripts/daemon/fleet.mjs');
+  clearBootstrapState();
+  const typed = [];
+  const run = (args) => {
+    if (args[0] === 'capture-pane') return '  ⏵⏵ auto mode on\n❯ \n';
+    if (args[0] === 'send-keys' && args[3] === '-l') typed.push(args[4]);
+    return '';
+  };
+  bootstrapPending({ workers: [{ nick: 'backend', cwd: '/abs' }] },
+    { run, panes: [{ pane_id: '%1', pane_pid: 1, session_name: 'cc-backend' }] });
+  // Commands live at commands/link/join.md inside plugin "claude-link", so the
+  // resolvable name is namespaced. A bare "/link join" is an unknown command.
+  assert.deepEqual(typed, ['/claude-link:link:join backend --injectable']);
+  assert.equal(JOIN_COMMAND, '/claude-link:link:join');
+});
+
+test('the join command name is overridable from daemon.json', async () => {
+  const { bootstrapPending, clearBootstrapState } = await import('../../scripts/daemon/fleet.mjs');
+  clearBootstrapState();
+  const typed = [];
+  const run = (args) => {
+    if (args[0] === 'capture-pane') return '  ⏵⏵ auto mode on\n❯ \n';
+    if (args[0] === 'send-keys' && args[3] === '-l') typed.push(args[4]);
+    return '';
+  };
+  bootstrapPending({ workers: [{ nick: 'backend', cwd: '/abs' }], join_command: '/link:join' },
+    { run, panes: [{ pane_id: '%1', pane_pid: 1, session_name: 'cc-backend' }] });
+  assert.deepEqual(typed, ['/link:join backend --injectable']);
 });

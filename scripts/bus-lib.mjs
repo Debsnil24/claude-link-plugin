@@ -97,6 +97,9 @@ import { mkdirSync as fsMkdirSync, rmdirSync, statSync } from 'node:fs';
 const STALE_LOCK_MS = 60_000;
 export function withLock(name, fn) {
   const lockDir = join(busRoot(), 'locks', name + '.lock');
+  // The parent must exist or the atomic mkdir below fails with ENOENT on a bus
+  // root that was never created — e.g. the first command after a fresh install.
+  try { mkdirSync(join(busRoot(), 'locks'), { recursive: true }); } catch {}
   try {
     fsMkdirSync(lockDir); // atomic create; throws EEXIST if held
   } catch (e) {

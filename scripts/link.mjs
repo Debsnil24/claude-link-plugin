@@ -146,6 +146,9 @@ const handlers = {
 export async function run(verb, payload) {
   const h = handlers[verb];
   if (!h) return { code: 2, stderr: `unknown verb '${verb}'` };
+  // Every verb must tolerate a bus root that has never been created — a fresh
+  // install's first command is usually `who`, not `join`.
+  try { bus.ensureDirs(); } catch {}
   try { return await h(payload || {}); }
   catch (e) { return { code: 2, stderr: e.message }; }
 }

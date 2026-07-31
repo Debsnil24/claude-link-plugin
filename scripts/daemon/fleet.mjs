@@ -76,6 +76,13 @@ export function startFleet(cfg, deps = {}) {
 // Runs from the tick loop rather than from startFleet, so a slow boot or a trust
 // prompt is handled by the next tick instead of racing a fixed sleep.
 
+// Claude Code namespaces plugin commands as <plugin>:<dir>:<file>. Since these
+// live at commands/link/join.md inside plugin "claude-link", the resolvable name
+// is /claude-link:link:join — a bare "/link join" is an unknown command.
+// Overridable via daemon.json `join_command` if the plugin is installed under a
+// different name.
+export const JOIN_COMMAND = '/claude-link:link:join';
+
 // Tolerant readiness matchers — TUI copy shifts between Claude Code versions.
 const READY_SIGNATURES = [/⏵⏵/, /for shortcuts/i, /\n❯/];
 const BOOTSTRAP_RETRY_MS = 60_000;
@@ -113,7 +120,8 @@ export function bootstrapPending(cfg, deps = {}) {
     if (!paneReady(text)) continue;            // still booting; try again next tick
 
     sendKeys(pane.pane_id, 'C-u', {}, run);
-    sendKeys(pane.pane_id, `/link join ${w.nick} --injectable`, { literal: true }, run);
+    const joinCmd = cfg.join_command || JOIN_COMMAND;
+    sendKeys(pane.pane_id, `${joinCmd} ${w.nick} --injectable`, { literal: true }, run);
     sendKeys(pane.pane_id, 'Enter', {}, run);
     bootstrapAttempts.set(w.nick, nowMs);
     try { bus.appendLog({ actor: 'daemon', action: 'join', target: w.nick }); } catch {}
