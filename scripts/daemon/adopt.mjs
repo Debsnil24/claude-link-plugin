@@ -4,7 +4,7 @@
 // launched (e.g. via the `cclink` shell wrapper). Reuses the readiness and
 // blocked-prompt detection so a slow boot or an untrusted cwd is handled
 // properly instead of typing into a dialog.
-import { listPanes, capturePane, sendKeys, defaultRun } from './tmux.mjs';
+import { listPanes, capturePane, sendKeys, killSession, defaultRun } from './tmux.mjs';
 import { paneReady, JOIN_COMMAND, workerSessionName } from './fleet.mjs';
 import { detectBlocked } from './notify.mjs';
 import * as bus from '../bus-lib.mjs';
@@ -61,4 +61,19 @@ export async function adoptSession(nick, opts = {}, deps = {}) {
 
   type(`${STOP_HOOK_COMMAND} off --from ${from.join(',')}`);
   return { ok: true, joined: true, allowlisted: from };
+}
+
+// Tear down a session: leave the bus, then kill its tmux session. Idempotent —
+// a missing session or a missing bus record is success, not an error.
+export function releaseSession(nick, deps = {}) {
+  const run = deps.run || defaultRun;
+  const s = bus.getSession(nick);
+  const name = deps.session || (s?.tmux?.session_name) || workerSessionName(nick);
+
+  killSession(name, run);                       // already swallows "no such session"
+  if (s) {
+    try { bus.removeSession(nick); } catch {}
+    try { bus.appendLog({ actor: 'daemon', action: 'leave', target: nick }); } catch {}
+  }
+  return { ok: true, killed: name, deregistered: !!s };
 }

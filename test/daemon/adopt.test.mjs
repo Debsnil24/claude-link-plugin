@@ -75,3 +75,25 @@ test('adoptSession skips the stop-hook line when no allowlist is given', async (
   assert.equal(r.ok, true);
   assert.deepEqual(typed, ['/claude-link:link:join docs --injectable']);
 });
+
+test('releaseSession kills the tmux session and deregisters from the bus', async () => {
+  const bus = await import('../../scripts/bus-lib.mjs');
+  bus.ensureDirs();
+  bus.writeSession({ v: 1, nick: 'docs', cwd: '/abs', last_seen: new Date().toISOString(),
+    session_id: 'sid-9', injectable: true,
+    tmux: { pane_id: '%5', pane_pid: 7, session_name: 'cc-docs' } });
+  const { releaseSession } = await import('../../scripts/daemon/adopt.mjs');
+  const calls = [];
+  const r = releaseSession('docs', { run: (a) => { calls.push(a); return ''; } });
+  assert.equal(r.ok, true);
+  assert.deepEqual(calls.find(c => c[0] === 'kill-session'), ['kill-session', '-t', 'cc-docs']);
+  assert.equal(bus.getSession('docs'), null);
+});
+
+test('releaseSession is idempotent when nothing is there', async () => {
+  const bus = await import('../../scripts/bus-lib.mjs');
+  bus.ensureDirs();
+  const { releaseSession } = await import('../../scripts/daemon/adopt.mjs');
+  const r = releaseSession('ghost', { run: () => { throw new Error("can't find session"); } });
+  assert.equal(r.ok, true);   // nothing to do is success, not failure
+});

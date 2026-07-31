@@ -8,7 +8,7 @@ import { injectableSessions, pruneStale } from './daemon/registry.mjs';
 import { listPanes, capturePane } from './daemon/tmux.mjs';
 import { deliverPending, watchInbox } from './daemon/watch.mjs';
 import { detectBlocked, markBlocked } from './daemon/notify.mjs';
-import { adoptSession } from './daemon/adopt.mjs';
+import { adoptSession, releaseSession } from './daemon/adopt.mjs';
 
 function tick(deps = {}) {
   const panes = deps.panes || listPanes(deps.run);
@@ -108,6 +108,14 @@ const handlers = {
     };
   },
 
+  // Tear down a session started with `cclink` (see the `ccend` shell wrapper).
+  async release(deps = {}) {
+    bus.ensureDirs();
+    if (!deps.nick) return { code: 2, stderr: 'usage: link-daemon release <nick>' };
+    const r = releaseSession(deps.nick, deps);
+    return { code: 0, stdout: `killed ${r.killed}${r.deregistered ? `, ${deps.nick} left the bus` : ' (was not on the bus)'}` };
+  },
+
   async log(deps = {}) {
     return { code: 0, stdout: bus.tailLog(deps.n || 50).join('\n') };
   },
@@ -115,7 +123,7 @@ const handlers = {
 
 export async function runDaemon(verb, deps) {
   const h = handlers[verb];
-  if (!h) return { code: 2, stderr: `unknown verb '${verb}' — expected start|stop|status|log` };
+  if (!h) return { code: 2, stderr: `unknown verb '${verb}' — expected ${Object.keys(handlers).join('|')}` };
   try { return await h(deps || {}); }
   catch (e) { return { code: 2, stderr: e.message }; }
 }
